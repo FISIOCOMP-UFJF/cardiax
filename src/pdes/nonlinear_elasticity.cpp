@@ -2610,87 +2610,73 @@ void NonlinearElasticity::evaluate(petsc::Vector & resid)
 {
   timer.enter("Residual");
 
-  int n_dofs = msh.get_n_dim() * msh.get_nen();
-  int n_elem = msh.get_n_elements();
+  const int n_dofs  = msh.get_n_dim() * msh.get_nen();
+  const int n_elem  = msh.get_n_elements();
+  const int n_glob  = fespace.get_ndofs();
+  const double xlamb = lc.load();
 
-  double xlamb = lc.load();
-  
-  for(int i = 0; i < fespace.get_ndofs(); i++)
-    r.set(i, fext0(i) + xlamb * fext(i));
+  resid_buf.resize((size_t) n_elem * n_dofs);
 
-  // set tload (external loads incl. pressure) to current fext (external loads)
-  tload = fext;
-
-  //
-  // assemble residual vector r
-  //
-    #pragma omp parallel
+  #pragma omp parallel
   {
-
     arma::vec Re(n_dofs);
-    std::vector<int> dnums;
     MxFE * local_fe = fespace.createFE();
     Quadrature * local_qd = Quadrature::create(0, local_fe->get_type());
 
     #pragma omp for schedule(dynamic)
-    for(int i = 0; i < n_elem; i++)
+    for (int e = 0; e < n_elem; e++)
     {
-      elem_resid(i, local_fe, local_qd, Re);
-      fespace.get_element_dofs_u(i, dnums);
-
-      #pragma omp critical
-      {
-        for(int k = 0; k < n_dofs; k++)
-        {
-          if (ldgof[dnums[k]])
-          {
-            r.add(dnums[k], -Re(k)); // add -R
-          }
-          else
-          {
-            react.add(dnums[k], Re(k));
-          }
-        }
-      }
+      elem_resid(e, local_fe, local_qd, Re);
+      std::copy(Re.begin(), Re.end(), resid_buf.begin() + (size_t) e * n_dofs);
     }
 
     delete local_qd;
     delete local_fe;
-  } 
+  }
 
-  //
-  // pressure forces contribution
-  //
+  resid_acc.assign(n_glob, 0.0);
+  react_acc.assign(n_glob, 0.0);
+  std::vector<int> dnums;
+  for (int e = 0; e < n_elem; e++)
+  {
+    fespace.get_element_dofs_u(e, dnums);
+    const double * Re = resid_buf.data() + (size_t) e * n_dofs;
+    for (int k = 0; k < n_dofs; k++)
+    {
+      if (ldgof[dnums[k]]) resid_acc[dnums[k]] -= Re[k];   // add -R
+      else                 react_acc[dnums[k]] += Re[k];
+    }
+  }
+  for (int i = 0; i < n_glob; i++)
+    resid_acc[i] += fext0(i) + xlamb * fext(i);
+
+  std::vector<int> idx(n_glob);
+  for (int i = 0; i < n_glob; i++) idx[i] = i;
+  r.set(n_glob, idx.data(), resid_acc.data());
+  react.add(n_glob, idx.data(), react_acc.data());
+
+  tload = fext;
+
   MixedFiniteElement * bfe = fespace.create_boundary_FE();
   if (bfe != NULL && (pressure_map.size() > 0 || spring_map.size() > 0))
   {
-    int nu  = bfe->get_ndofs_u();
+    int nu = bfe->get_ndofs_u();
     int nb = msh.get_n_boundary_elements();
-
     arma::vec belvec(nu);
     std::vector<int> bdof;
 
-    for(int i = 0; i < nb; i++)
+    for (int i = 0; i < nb; i++)
     {
       bool is_spring = false;
-      fespace.get_boundary_element_dofs_u(i,bdof);
-      elem_pforce(i,bfe,bdof,belvec,is_spring);
-
-      // Pressure is an EXTERNAL load and is ramped by the load factor.
-      // The spring is a displacement-dependent RESTORING force: it must not
-      // be ramped, otherwise the residual and the (unramped) spring
-      // stiffness are inconsistent and Newton loses quadratic convergence.
+      fespace.get_boundary_element_dofs_u(i, bdof);
+      elem_pforce(i, bfe, bdof, belvec, is_spring);
       double scale = is_spring ? 1.0 : xlamb;
-
-      // assembles the nodal forces due to normal pressure or spring
-      for(int k=0; k<nu; k++)
+      for (int k = 0; k < nu; k++)
       {
-        if(ldgof[bdof[k]])
+        if (ldgof[bdof[k]])
         {
           r.add(bdof[k], scale * belvec(k));
-          // only external loads contribute to the reference load norm
-          if(!is_spring)
-            tload(bdof[k]) += belvec(k);
+          if (!is_spring) tload(bdof[k]) += belvec(k);
         }
         else
           react.add(bdof[k], -scale * belvec(k));
@@ -2698,9 +2684,8 @@ void NonlinearElasticity::evaluate(petsc::Vector & resid)
     }
   }
   if (bfe != NULL) delete bfe;
-  r.assemble();
 
-  // copy from r to resid
+  r.assemble();
   resid.copy_values(r.size(), r);
   resid.assemble();
   timer.leave();
@@ -2710,87 +2695,84 @@ void NonlinearElasticity::jacobian(petsc::Matrix & Kstiff)
 {
   timer.enter("Stiffness");
 
-  int n_dofs = msh.get_n_dim() * msh.get_nen();
-  int n_elem = msh.get_n_elements();
+  const int n_dofs = msh.get_n_dim() * msh.get_nen();
+  const int n_elem = msh.get_n_elements();
+  const size_t ke_sz = (size_t) n_dofs * n_dofs;
 
-  Kstiff = 0.0;
+  MxFE * bfe = fespace.create_boundary_FE();
+  const bool has_bnd = (bfe != NULL && (pressure_map.size() > 0 || spring_map.size() > 0));
+  const int nu = has_bnd ? bfe->get_ndofs_u() : 0;
+  const int nb = has_bnd ? msh.get_n_boundary_elements() : 0;
+  const size_t nnz_elem = (size_t) n_elem * ke_sz;
 
-  #pragma omp parallel 
+  if (coo_mat != Kstiff.mat())
+  {
+    const size_t ntot = nnz_elem + (size_t) nb * nu * nu;
+    coo_i.resize(ntot);
+    coo_j.resize(ntot);
+    std::vector<int> dnums;
+    size_t p = 0;
+    for (int e = 0; e < n_elem; e++)
+    {
+      fespace.get_element_dofs_u(e, dnums);
+      for (int a = 0; a < n_dofs; a++)
+        for (int b = 0; b < n_dofs; b++, p++) { coo_i[p] = dnums[a]; coo_j[p] = dnums[b]; }
+    }
+    for (int i = 0; i < nb; i++)
+    {
+      fespace.get_boundary_element_dofs_u(i, dnums);
+      for (int a = 0; a < nu; a++)
+        for (int b = 0; b < nu; b++, p++) { coo_i[p] = dnums[a]; coo_j[p] = dnums[b]; }
+    }
+    Kstiff.set_preallocation_coo(coo_i, coo_j);
+    coo_v.resize(ntot);
+    coo_mat = Kstiff.mat();
+    cout << " Montagem COO: " << ntot << " entradas (" << n_elem << " elementos, "
+         << nb << " de fronteira)" << endl;
+  }
+
+  #pragma omp parallel
   {
     MxFE * local_fe = fespace.createFE();
     Quadrature * local_qd = Quadrature::create(0, local_fe->get_type());
-    
     arma::mat Ke(n_dofs, n_dofs);
-    std::vector<int> dnums;
 
-    #pragma omp for schedule(static)
-    for(int i=0; i<n_elem; i++)
+    #pragma omp for schedule(dynamic)
+    for (int e = 0; e < n_elem; e++)
     {
-      elem_stiff(i, local_fe, local_qd, Ke);
-      fespace.get_element_dofs_u(i, dnums);
-
-#ifndef USE_BFGS
-      // Fast assembling
-      int * pidx = &dnums[0];
-      Ke = Ke.t();
-      
-      #pragma omp critical
-      {
-        Kstiff.add(n_dofs, n_dofs, pidx, pidx, Ke.memptr());
-      }
-#endif
-
-#ifdef USE_BFGS
-      #pragma omp critical
-      {
-        for(int j=0; j<n_dofs; j++)
-        {
-          for(int k=0; k<n_dofs; k++)
-          {
-            int I = dnums[j];
-            int J = dnums[k];
-            if(J >= I) Kstiff.add(I, J, Ke(j,k));
-          }
-        }
-      }
-#endif
+      elem_stiff(e, local_fe, local_qd, Ke);
+      double * dst = coo_v.data() + (size_t) e * ke_sz;
+      for (int a = 0; a < n_dofs; a++)
+        for (int b = 0; b < n_dofs; b++)
+          dst[a * n_dofs + b] = Ke(a, b);
     }
 
     delete local_qd;
     delete local_fe;
-  } 
+  }
 
-  //
-  // *** PRESSURE COMPONENT DA MATRIZ DE RIGIDEZ ***
-  //
-  MxFE * bfe = fespace.create_boundary_FE();
-  if (bfe != NULL && (pressure_map.size() > 0 || spring_map.size()>0))
+  if (has_bnd)
   {
-    int nu = bfe->get_ndofs_u();
-    int nb = msh.get_n_boundary_elements();
-
     arma::mat belmat(nu, nu);
     std::vector<int> bdof;
-
-    for (int i = 0; i < nb; i++)
+    double * dst = coo_v.data() + nnz_elem;
+    for (int i = 0; i < nb; i++, dst += (size_t) nu * nu)
     {
       fespace.get_boundary_element_dofs_u(i, bdof);
       elem_kpress(i, bfe, bdof, belmat);
-      
-      for (int j = 0; j < nu; j++)
-        for (int k = 0; k < nu; k++)
-          Kstiff.add(bdof[j], bdof[k], belmat(j, k));
+      for (int a = 0; a < nu; a++)
+        for (int b = 0; b < nu; b++)
+          dst[a * nu + b] = belmat(a, b);
     }
   }
+  if (bfe != NULL) delete bfe;
 
-  delete bfe;
+  Kstiff.set_values_coo(coo_v.data(), INSERT_VALUES);
 
-  Kstiff.assemble();
   apply_boundary(Kstiff);
 
   timer.leave();
 }
-
 
 void NonlinearElasticity::update(petsc::Vector & uu, double s)
 {

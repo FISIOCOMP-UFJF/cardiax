@@ -61,6 +61,21 @@ void Matrix::create(int rows, int cols, int nz)
   CHKERRABORT(PETSC_COMM_WORLD,ierr);
 }
 
+void Matrix::set_preallocation_coo(std::vector<PetscInt> & coo_i,
+                                   std::vector<PetscInt> & coo_j)
+{
+  assert(coo_i.size() == coo_j.size());
+  ierr = MatSetPreallocationCOO(_mat, (PetscCount) coo_i.size(),
+                                coo_i.data(), coo_j.data());
+  CHKERRABORT(PETSC_COMM_WORLD,ierr);
+}
+
+void Matrix::set_values_coo(const double * v, InsertMode mode)
+{
+  ierr = MatSetValuesCOO(_mat, v, mode);
+  CHKERRABORT(PETSC_COMM_WORLD,ierr);
+}
+
 void Matrix::add(const int i, const int j, double s)
 {
   ierr = MatSetValue(_mat, i, j, s, ADD_VALUES);

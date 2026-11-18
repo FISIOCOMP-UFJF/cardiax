@@ -7,6 +7,7 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 namespace petsc
 {
@@ -24,6 +25,10 @@ public:
   void add (const int m, const int n, const int * idxm, const int * idxn,
 	    const double * v);
   void create (int r, int c, int nz);
+
+  void set_preallocation_coo(std::vector<PetscInt> & coo_i,
+                             std::vector<PetscInt> & coo_j);
+  void set_values_coo(const double * v, InsertMode mode = INSERT_VALUES);
   void destroy ();
   uint get_nnz();
   void get_CSR(int *n, int *idxrow, int *idxcol, double *v);

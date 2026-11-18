@@ -256,6 +256,7 @@ public:
   void evaluate  (petsc::Vector & r);
   void jacobian  (petsc::Matrix & K);
   void update    (petsc::Vector & u, double s);
+
   bool converged (petsc::Vector & du);
   uint size      () { return num_dofs; }
 
@@ -307,6 +308,14 @@ protected:
 
   //! Vectors
   std::vector<bool> ldgof;        //!< Which dof is fixed and free
+
+  //! Montagem COO 
+  Mat coo_mat = NULL;               //!< matriz que recebeu o padrao COO
+  std::vector<PetscInt> coo_i, coo_j; //!< pares (i,j): elementos, depois fronteira
+  std::vector<double> coo_v;        //!< valores, um por par
+  std::vector<double> resid_buf;    //!< Re de cada elemento (n_elem x n_dofs)
+  std::vector<double> resid_acc;    //!< acumulador do gather do residuo
+  std::vector<double> react_acc;    //!< acumulador das reacoes
   std::vector<arma::vec3> x;      //!< Current coordinates
   std::vector<arma::vec3> x0;     //!< Reference coordinates
   std::vector<arma::vec3> disp;   //!< Displacements

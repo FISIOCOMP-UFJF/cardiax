@@ -58,7 +58,18 @@ message(STATUS "  Libraries: ${PETSC_LINK_LIBRARIES}")
 
 set(PETSC_INCLUDES    ${PETSC_INCLUDE_DIRS})
 set(PETSC_LIBRARIES   ${PETSC_LINK_LIBRARIES})
-set(PETSC_DEFINITIONS ${PETSC_CFLAGS_OTHER})
+# PETSc's pkg-config Cflags can mix -D macros with plain compiler flags
+# (e.g. -fopenmp when PETSc is built with OpenMP Kokkos). Only the -D entries
+# are definitions; passing the rest to compile_definitions yields "-D-fopenmp".
+set(PETSC_DEFINITIONS "")
+set(PETSC_COMPILE_OPTIONS "")
+foreach(_flag IN LISTS PETSC_CFLAGS_OTHER)
+  if(_flag MATCHES "^-D(.+)$")
+    list(APPEND PETSC_DEFINITIONS "${CMAKE_MATCH_1}")
+  else()
+    list(APPEND PETSC_COMPILE_OPTIONS "${_flag}")
+  endif()
+endforeach()
 
 # --- MPI ---
 find_package(MPI REQUIRED)
@@ -218,6 +229,10 @@ target_link_libraries(ext_libs INTERFACE
 
 target_compile_definitions(ext_libs INTERFACE
     ${PETSC_DEFINITIONS}
+)
+
+target_compile_options(ext_libs INTERFACE
+    ${PETSC_COMPILE_OPTIONS}
 )
 
 # --- Subdirectories ---

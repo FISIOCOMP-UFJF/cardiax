@@ -216,9 +216,48 @@ target_link_libraries(ext_libs INTERFACE
     OpenMP::OpenMP_CXX
 )
 
-target_compile_definitions(ext_libs INTERFACE
-    ${PETSC_DEFINITIONS}
-)
+# PETSC_CFLAGS_OTHER mistura -D com outras flags (o PETSc com OpenMP traz -fopenmp):
+# as -D viram definicoes e o resto vira opcao de compilacao.
+set(PETSC_DEFS_ONLY "")
+set(PETSC_OPTS_ONLY "")
+foreach(f ${PETSC_DEFINITIONS})
+  if(f MATCHES "^-D")
+    string(REGEX REPLACE "^-D" "" f "${f}")
+    list(APPEND PETSC_DEFS_ONLY "${f}")
+  else()
+    list(APPEND PETSC_OPTS_ONLY "${f}")
+  endif()
+endforeach()
+target_compile_definitions(ext_libs INTERFACE ${PETSC_DEFS_ONLY})
+target_compile_options(ext_libs INTERFACE ${PETSC_OPTS_ONLY})
+
+# --- Kokkos (montagem da mecanica, src/pdes/kokkos) ---
+# Usa o MESMO Kokkos que o PETSc instalou no cardiax_env (--download-kokkos), para
+# nao ter dois Kokkos no mesmo processo. So a biblioteca MechKokkos (compartilhada)
+# e compilada com nvcc_wrapper; o resto do Cardiax continua com o compilador normal.
+option(ENABLE_KOKKOS "Build the Kokkos mechanics assembly (-mech_kokkos)" ON)
+set(CARDIAX_KOKKOS OFF)
+if(ENABLE_KOKKOS)
+  # O KokkosConfig.cmake do PETSc so cria CUDA::cudart/CUDA::cuda_driver se ainda nao
+  # existirem, e com caminhos do env de build do conda. O CUDAToolkit cria antes.
+  find_package(CUDAToolkit QUIET)
+  find_package(Kokkos QUIET HINTS ${PETSC_DIR} $ENV{CONDA_PREFIX})
+  if(Kokkos_FOUND)
+    message(STATUS "Kokkos ${Kokkos_VERSION} found: devices ${Kokkos_DEVICES}")
+    set(CARDIAX_KOKKOS ON)
+    if(Kokkos_ENABLE_CUDA)
+      find_program(Kokkos_NVCC_WRAPPER nvcc_wrapper HINTS ${Kokkos_DIR}/../../../bin $ENV{CONDA_PREFIX}/bin)
+      find_program(CARDIAX_NVCC nvcc HINTS $ENV{CONDA_PREFIX}/bin)
+      if(NOT Kokkos_NVCC_WRAPPER OR NOT CARDIAX_NVCC)
+        message(WARNING "Kokkos has CUDA but nvcc/nvcc_wrapper were not found "
+                        "(conda install -n cardiax_env cuda-nvcc). Building without -mech_kokkos.")
+        set(CARDIAX_KOKKOS OFF)
+      endif()
+    endif()
+  else()
+    message(STATUS "Kokkos not found: -mech_kokkos disabled (OpenMP assembly only).")
+  endif()
+endif()
 
 # --- Subdirectories ---
 option(BUILD_TESTS "Build tests" ON)

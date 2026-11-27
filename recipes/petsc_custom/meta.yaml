@@ -13,7 +13,7 @@ source:
   url: ../../dependencies/petsc-3.19.6.tar.gz
 
 build:
-  number: 1
+  number: 2   # 2: Kokkos com OpenMP (o numero novo evita reaproveitar o pacote antigo do cache)
   string: {{ variant }}_{{ PKG_BUILDNUM }}
   skip: True  # [not linux]
   script_env:

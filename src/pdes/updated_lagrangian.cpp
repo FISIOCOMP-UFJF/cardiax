@@ -1,4 +1,5 @@
 #include "updated_lagrangian.hpp"
+#include "materials/guccione.hpp"
 
 void UpdatedLagrangian::apply_active_stabilization(MaterialData * md,
                                                   const arma::vec & Ka_e,
@@ -199,7 +200,6 @@ void UpdatedLagrangian::elem_resid(const int iel, const MxFE *fe,
   arma::vec shape;
   arma::mat dshape, gradn(ndof, ndim), jacinv(ndim, ndim);
   arma::mat sigma_voigt(nvoig, 1), B(nvoig, ndof);
-  arma::mat Ke(Re.size(), Re.size());
   arma::mat33 btens, *F, S, Sa, sigma;
   arma::vec3 qpt;
 
@@ -212,7 +212,6 @@ void UpdatedLagrangian::elem_resid(const int iel, const MxFE *fe,
 
   Mapping em = fe->get_mapping(iel, elem_xe);
 
-  Ke.zeros();
   Re.zeros();
   press = 0;
 
@@ -245,9 +244,9 @@ void UpdatedLagrangian::elem_resid(const int iel, const MxFE *fe,
   for(int i=0;i<nubf;i++)
     Ta_e(i) = Ta(pnums[i]);
 
-  // Mean dilatation method
+  // Mean dilatation method (only the pressure; the residual has no tangent)
   if (material->is_incompressible())
-    mean_dilatation(iel, fe, qd, press, Ke);
+    mean_dilatation(iel, fe, qd, press, nullptr);
 
   // Loop over integration points
   for (int q = 0; q < qd->get_num_ipoints(); q++)
@@ -263,7 +262,6 @@ void UpdatedLagrangian::elem_resid(const int iel, const MxFE *fe,
     F = vecF[iel * nint + q];
 
     lcg_tensor(gradn, elem_x0, &detF, F, btens);
-    calc_B_matrix(gradn, B);
     calc_B_matrix(gradn, B);
 
     
@@ -381,7 +379,7 @@ void UpdatedLagrangian::elem_stiff(const int iel, const MxFE *fe,
   // mean dilatation method
   if (material->is_incompressible())
   {
-    mean_dilatation(iel, fe, qd, press, Ke);
+    mean_dilatation(iel, fe, qd, press, &Ke);
   }
 
   // loop over integration points
@@ -502,7 +500,7 @@ void UpdatedLagrangian::lcg_tensor(const arma::mat &gradn,
 
 void UpdatedLagrangian::mean_dilatation(const int iel, const MxFE *fe,
                                         const Quadrature *qd, double &press,
-                                        arma::mat &Ke)
+                                        arma::mat *Ke)
 {
   int nint = qd->get_num_ipoints();
   int ndim = fe->get_ndim();
@@ -570,6 +568,7 @@ void UpdatedLagrangian::mean_dilatation(const int iel, const MxFE *fe,
     eJ(iel) = Jbar;
 
     // dilatational tangent stiffness component
+    if (Ke)
     for (int i = 0; i < nubf; i++)
       for (int id = 0; id < ndim; id++)
         for (int j = 0; j < nubf; j++)
@@ -580,7 +579,7 @@ void UpdatedLagrangian::mean_dilatation(const int iel, const MxFE *fe,
             ii = id * nubf + i;
             jj = jd * nubf + j;
             sum = xkapp * elacd(i, id) * elacd(j, jd) / evol;
-            Ke(ii, jj) += sum;
+            (*Ke)(ii, jj) += sum;
           }
   }
 }
@@ -623,6 +622,9 @@ void UpdatedLagrangian::solve()
   }
   body_forces();
   assemble_traction();
+#ifdef CARDIAX_KOKKOS
+  kk_static_dirty = true;   // fibras/regioes/vol0 reenviados ao kernel uma vez por solve
+#endif
 
   // use augmented lagrangian
   use_alg = false;
@@ -672,6 +674,9 @@ void UpdatedLagrangian::solve()
 
       // call the nonlinear solver
       nits = nls->solve();
+
+      // traz do kernel Kokkos F, ep, eJ, tensao e deformacao (sem Kokkos: nada)
+      kernel_sync_host();
 
       // output deformation from this load increment
       if (output_step)
@@ -740,3 +745,356 @@ void UpdatedLagrangian::solve()
 
   // cout << " Done" << endl;
 }
+
+// ---------------------------------------------------------------------------
+// Montagem em Kokkos (src/pdes/kokkos/mech_kokkos.hpp)
+// ---------------------------------------------------------------------------
+
+#ifdef CARDIAX_KOKKOS
+
+bool UpdatedLagrangian::kernel_ready()
+{
+  if (kk_mode == 0) return false;
+  if (kk_mode > 0) return true;
+
+  kk_mode = CommandLineArgs::read("-mech_kokkos", 0,
+      "montagem da mecanica (UL + Guccione) em Kokkos: 0 = laco OpenMP original, "
+      "1 = GPU (espaco padrao do Kokkos), 2 = threads na CPU (espaco de host do Kokkos)",
+      "mecanica");
+  if (kk_mode == 0) return false;
+  kk_check = CommandLineArgs::read("-mech_kokkos_check", 0,
+      "1 = compara cada Ke/Re do kernel Kokkos com o caminho Armadillo (lento)",
+      "mecanica") != 0;
+
+  const int nelem = msh.get_n_elements();
+  const int npts  = msh.get_n_points();
+  const int nen   = msh.get_nen();
+
+  const char * why = nullptr;
+  Guccione * gm = dynamic_cast<Guccione *>(material);
+  if (gm == nullptr)                       why = "o material nao e Guccione";
+  else if (msh.get_n_dim() != 3)           why = "so 3D";
+  else if (nen != 4 && nen != 8 && nen != 10 && nen != 27)
+                                           why = "elemento nao suportado (nos por elemento)";
+  else if ((int) material->get_Ta().n_elem != npts)
+                                           why = "Ta nao e nodal";
+  if (why != nullptr)
+  {
+    cout << " -mech_kokkos " << kk_mode << ": " << why << "; usando o laco OpenMP." << endl;
+    kk_mode = 0;
+    return false;
+  }
+
+  mechk::Space sp = (kk_mode == 1) ? mechk::Space::Device : mechk::Space::Host;
+  if (!mechk::ElasticityKernel::available(sp))
+  {
+    cout << " -mech_kokkos 1: Kokkos sem GPU; usando o espaco de host." << endl;
+    sp = mechk::Space::Host;
+  }
+
+  // elemento de referencia nos pontos de integracao
+  MxFE * fe = fespace.createFE();
+  Quadrature * qd = Quadrature::create(0, fe->get_type());
+  const int nint = qd->get_num_ipoints();
+  std::vector<double> N((size_t) nint * nen), dN((size_t) nint * nen * 3), w(nint);
+  arma::vec shape;
+  arma::mat dshape;
+  for (int q = 0; q < nint; q++)
+  {
+    const arma::vec3 qpt = qd->get_point(q);
+    fe->calc_shape_u(qpt, shape);
+    fe->calc_deriv_shape_u(qpt, dshape);
+    w[q] = qd->get_weight(q);
+    for (int a = 0; a < nen; a++)
+    {
+      N[q * nen + a] = shape(a);
+      for (int j = 0; j < 3; j++) dN[(q * nen + a) * 3 + j] = dshape(a, j);
+    }
+  }
+  delete qd;
+  delete fe;
+
+  if (vecF.size() != (size_t) nelem * nint || ep.n_elem != (arma::uword) nelem)
+  {
+    cout << " -mech_kokkos " << kk_mode << ": vecF/ep com tamanho inesperado; usando o laco OpenMP." << endl;
+    kk_mode = 0;
+    return false;
+  }
+
+  std::vector<int> conn((size_t) nelem * nen), pn;
+  for (int e = 0; e < nelem; e++)
+  {
+    msh.get_element_pt_nums(e, pn);
+    for (int a = 0; a < nen; a++) conn[(size_t) e * nen + a] = pn[a];
+  }
+  std::vector<double> xref((size_t) npts * 3);
+  for (int p = 0; p < npts; p++)
+    for (int i = 0; i < 3; i++) xref[(size_t) p * 3 + i] = x0[p](i);
+
+  mechk::Setup su;
+  su.nelem = nelem; su.nen = nen; su.nint = nint; su.npts = npts;
+  su.conn = conn.data(); su.N = N.data(); su.dN = dN.data(); su.w = w.data();
+  su.x0 = xref.data();
+  kk.reset(new mechk::ElasticityKernel(sp, su));
+  kk_mode = (sp == mechk::Space::Device) ? 1 : 2;
+
+  cout << " Montagem Kokkos (-mech_kokkos " << kk_mode << "): espaco "
+       << mechk::ElasticityKernel::space_name(sp) << ", " << nelem << " elementos, "
+       << nen << " nos, " << nint << " pontos de integracao" << endl;
+  return true;
+}
+
+void UpdatedLagrangian::kernel_state(mechk::State & st)
+{
+  const int npts  = msh.get_n_points();
+  const int nelem = msh.get_n_elements();
+  Guccione * gm = static_cast<Guccione *>(material);
+
+  kk_x.resize((size_t) npts * 3);
+  for (int p = 0; p < npts; p++)
+    for (int i = 0; i < 3; i++) kk_x[(size_t) p * 3 + i] = x[p](i);
+
+  // fibras, constantes, fator ativo e volume inicial de cada elemento: ficam
+  // no espaco do kernel e so sao reenviados uma vez por solve() (kk_static_dirty)
+  if (kk_static_dirty)
+  {
+    kk_fib.resize((size_t) nelem * 9);
+    kk_prm.resize((size_t) nelem * 4);
+    kk_tsc.resize(nelem);
+    for (int e = 0; e < nelem; e++)
+    {
+      const Element & el = msh.get_element(e);
+      const arma::vec3 & f = el.get_fiber();
+      const arma::vec3 & s = el.get_trans();
+      const arma::vec3 & n = el.get_normal();
+      double * fb = &kk_fib[(size_t) e * 9];
+      for (int i = 0; i < 3; i++) { fb[i] = f(i); fb[3 + i] = s(i); fb[6 + i] = n(i); }
+      gm->region_params(el.get_index(), &kk_prm[(size_t) e * 4]);
+      kk_tsc[e] = material->active_scale(msh.get_element_index(e));
+    }
+    st.fib      = kk_fib.data();
+    st.matprm   = kk_prm.data();
+    st.ta_scale = kk_tsc.data();
+    st.vol0     = vol0.memptr();
+    kk_static_dirty = false;
+  }
+
+  st.x        = kk_x.data();
+  st.Ta       = material->get_Ta().memptr();
+  if (material->has_active_stabilization())
+  {
+    st.Ka      = material->get_Ka().memptr();
+    st.lamprev = material->get_lambda_prev().memptr();
+  }
+  st.use_alg = use_alg;
+  if (use_alg)
+  {
+    st.eps = eps.memptr();
+    st.eL  = eL.memptr();
+  }
+  st.kappa    = gm->get_kappa();
+  st.energy_K = gm->energy_K();
+  st.load     = lc.load();
+}
+
+void UpdatedLagrangian::kernel_compare(const double * kv, bool stiff)
+{
+  const int nelem = msh.get_n_elements();
+  const int ndof  = msh.get_n_dim() * msh.get_nen();
+  const size_t blk = stiff ? (size_t) ndof * ndof : (size_t) ndof;
+  double dmax = 0.0, vmax = 0.0, rel_el = 0.0;
+  int e_worst = -1;
+
+  #pragma omp parallel
+  {
+    MxFE * fe = fespace.createFE();
+    Quadrature * qd = Quadrature::create(0, fe->get_type());
+    arma::mat Ke(ndof, ndof);
+    arma::vec Re(ndof);
+    double l_dmax = 0.0, l_vmax = 0.0, l_rel = 0.0;
+    int l_worst = -1;
+
+    #pragma omp for schedule(dynamic)
+    for (int e = 0; e < nelem; e++)
+    {
+      const double * k = kv + (size_t) e * blk;
+      double de = 0.0, ve = 0.0;
+      if (stiff)
+      {
+        elem_stiff(e, fe, qd, Ke);
+        for (int a = 0; a < ndof; a++)
+          for (int b = 0; b < ndof; b++)
+          {
+            de = std::max(de, std::fabs(Ke(a, b) - k[a * ndof + b]));
+            ve = std::max(ve, std::fabs(Ke(a, b)));
+          }
+      }
+      else
+      {
+        elem_resid(e, fe, qd, Re);
+        for (int a = 0; a < ndof; a++)
+        {
+          de = std::max(de, std::fabs(Re(a) - k[a]));
+          ve = std::max(ve, std::fabs(Re(a)));
+        }
+      }
+      l_dmax = std::max(l_dmax, de);
+      l_vmax = std::max(l_vmax, ve);
+      if (ve > 0 && de / ve > l_rel) { l_rel = de / ve; l_worst = e; }
+    }
+
+    #pragma omp critical
+    {
+      dmax = std::max(dmax, l_dmax);
+      vmax = std::max(vmax, l_vmax);
+      if (l_rel > rel_el) { rel_el = l_rel; e_worst = l_worst; }
+    }
+    delete qd;
+    delete fe;
+  }
+
+  cout << scientific << setprecision(3)
+       << " [mech_kokkos_check] " << (stiff ? "Ke" : "Re")
+       << ": max|kokkos - arma| = " << dmax << ", max|arma| = " << vmax
+       << ", relativa global = " << (vmax > 0 ? dmax / vmax : 0.0)
+       << ", pior elemento " << e_worst << " (relativa " << rel_el << ")" << endl;
+}
+
+void UpdatedLagrangian::kernel_copy_F()
+{
+  for (size_t k = 0; k < vecF.size(); k++)
+  {
+    double * m = vecF[k]->memptr();      // arma: ordem de coluna
+    const double * f = &kk_F[k * 9];     // kernel: ordem de linha
+    for (int i = 0; i < 3; i++)
+      for (int j = 0; j < 3; j++) m[i + 3 * j] = f[i * 3 + j];
+  }
+}
+
+void UpdatedLagrangian::kernel_sync_host()
+{
+  if (!kk || !kk_out_dirty) return;
+  timer.enter("Kokkos: sincroniza host");
+  const int nelem = msh.get_n_elements();
+  const int nint  = (int) (vecF.size() / nelem);
+  const size_t nq = (size_t) nelem * nint * 9;
+  kk_F.resize(nq);
+  kk_stress.resize(nq);
+  kk_strain.resize(nq);
+  mechk::Output out;
+  out.F = kk_F.data(); out.ep = ep.memptr(); out.eJ = eJ.memptr();
+  out.stress = kk_stress.data(); out.strain = kk_strain.data();
+  kk->get_outputs(out);
+  kernel_copy_F();
+  #pragma omp parallel for
+  for (int e = 0; e < nelem; e++)
+    for (int q = 0; q < nint; q++)
+      for (int c = 0; c < 9; c++)
+      {
+        const size_t k = ((size_t) e * nint + q) * 9 + c;
+        stressdb(e, q, c) = kk_stress[k];
+        straindb(e, q, c) = kk_strain[k];
+      }
+  kk_out_dirty = false;
+  timer.leave();
+}
+
+bool UpdatedLagrangian::kernel_residual(std::vector<double> & Re_buf)
+{
+  if (!kernel_ready()) return false;
+
+  timer.enter("Residual: estado Kokkos");
+  mechk::State st;
+  kernel_state(st);
+  kk->set_state(st);
+  timer.leave();
+
+  timer.enter("Residual: kernel Kokkos");
+  kk->run_residual();
+  timer.leave();
+
+  timer.enter("Residual: retorno Kokkos");
+  // so o Re volta; F, ep, eJ, tensao e deformacao ficam no espaco do kernel
+  // ate kernel_sync_host() (fim do Newton)
+  kk->get_residual(Re_buf.data(), mechk::Output());
+  kk_out_dirty = true;
+  if (kk_check) kernel_compare(Re_buf.data(), false);
+  timer.leave();
+  return true;
+}
+
+bool UpdatedLagrangian::kernel_stiffness(petsc::Matrix & K, std::vector<double> & coo_v,
+                                         size_t nnz_elem)
+{
+  if (!kernel_ready()) return false;
+
+  timer.enter("Stiffness: estado Kokkos");
+  mechk::State st;
+  kernel_state(st);
+  kk->set_state(st);
+  timer.leave();
+
+  timer.enter("Stiffness: kernel Kokkos");
+  const int nneg = kk->run_stiffness(coo_v.size(), coo_v.data() + nnz_elem);
+  timer.leave();
+  if (nneg > 0)
+  {
+    cerr << "Negative Jacobian determinant in " << nneg
+         << " integration points (kernel Kokkos)" << endl;
+    exit(1);
+  }
+
+  kk_out_dirty = true;   // F, ep, eJ ficam no espaco do kernel (kernel_sync_host)
+  if (kk_check)
+  {
+    timer.enter("Stiffness: retorno Kokkos");
+    std::vector<double> kv(coo_v.size());
+    kk->copy_coo_values(kv.data());
+    kernel_compare(kv.data(), true);
+    timer.leave();
+  }
+
+  timer.enter("Stiffness: COO Kokkos");
+  if (!kk->values_on_device())
+    K.set_values_coo(kk->coo_values(), INSERT_VALUES);
+  else
+  {
+    // aijkokkos aceita os valores direto da GPU; os outros tipos precisam do host
+    PetscBool on_gpu = PETSC_FALSE;
+    PetscObjectTypeCompareAny((PetscObject) K.mat(), &on_gpu, MATSEQAIJKOKKOS,
+                              MATMPIAIJKOKKOS, MATAIJKOKKOS, "");
+    if (on_gpu)
+      K.set_values_coo(kk->coo_values(), INSERT_VALUES);
+    else
+    {
+      kk->copy_coo_values(coo_v.data());
+      K.set_values_coo(coo_v.data(), INSERT_VALUES);
+    }
+  }
+  timer.leave();
+  return true;
+}
+
+#else // sem Kokkos
+
+void UpdatedLagrangian::kernel_sync_host() {}
+
+bool UpdatedLagrangian::kernel_residual(std::vector<double> &)
+{
+  static bool warned = false;
+  if (!warned)
+  {
+    warned = true;
+    if (CommandLineArgs::read("-mech_kokkos", 0, "montagem da mecanica em Kokkos "
+                              "(este build nao tem Kokkos)", "mecanica") != 0)
+      cout << " -mech_kokkos: Cardiax compilado sem Kokkos; usando o laco OpenMP." << endl;
+  }
+  return false;
+}
+
+bool UpdatedLagrangian::kernel_stiffness(petsc::Matrix &, std::vector<double> &, size_t)
+{
+  return false;
+}
+
+#endif

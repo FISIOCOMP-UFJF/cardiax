@@ -40,3 +40,17 @@ target_link_libraries(PDE PUBLIC
     ODE
     LinAlg
 )
+# Montagem da mecanica em Kokkos (UL + Guccione), ver kokkos/mech_kokkos.hpp.
+# Biblioteca compartilhada com o Kokkos PRIVATE: as opcoes de link do Kokkos
+# (-arch=sm_XX) nao vazam para os executaveis, que continuam linkando com g++.
+if(CARDIAX_KOKKOS)
+  add_library(MechKokkos SHARED kokkos/mech_kokkos.cpp)
+  target_include_directories(MechKokkos PRIVATE ${PETSC_INCLUDES} ${MPI_C_INCLUDE_DIRS})
+  target_link_directories(MechKokkos PRIVATE ${PETSC_LIBRARY_DIRS})
+  target_link_libraries(MechKokkos PRIVATE Kokkos::kokkos ${PETSC_LIBRARIES})
+  if(Kokkos_ENABLE_CUDA)
+    kokkos_compilation(TARGET MechKokkos COMPILER ${Kokkos_NVCC_WRAPPER})
+  endif()
+  target_link_libraries(PDE PUBLIC MechKokkos)
+  target_compile_definitions(PDE PUBLIC CARDIAX_KOKKOS)
+endif()

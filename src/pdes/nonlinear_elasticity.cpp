@@ -2617,23 +2617,27 @@ void NonlinearElasticity::evaluate(petsc::Vector & resid)
 
   resid_buf.resize((size_t) n_elem * n_dofs);
 
-  #pragma omp parallel
+  if (!kernel_residual(resid_buf))
   {
-    arma::vec Re(n_dofs);
-    MxFE * local_fe = fespace.createFE();
-    Quadrature * local_qd = Quadrature::create(0, local_fe->get_type());
-
-    #pragma omp for schedule(dynamic)
-    for (int e = 0; e < n_elem; e++)
+    #pragma omp parallel
     {
-      elem_resid(e, local_fe, local_qd, Re);
-      std::copy(Re.begin(), Re.end(), resid_buf.begin() + (size_t) e * n_dofs);
-    }
+      arma::vec Re(n_dofs);
+      MxFE * local_fe = fespace.createFE();
+      Quadrature * local_qd = Quadrature::create(0, local_fe->get_type());
 
-    delete local_qd;
-    delete local_fe;
+      #pragma omp for schedule(dynamic)
+      for (int e = 0; e < n_elem; e++)
+      {
+        elem_resid(e, local_fe, local_qd, Re);
+        std::copy(Re.begin(), Re.end(), resid_buf.begin() + (size_t) e * n_dofs);
+      }
+
+      delete local_qd;
+      delete local_fe;
+    }
   }
 
+  timer.enter("Residual: montagem host");
   resid_acc.assign(n_glob, 0.0);
   react_acc.assign(n_glob, 0.0);
   std::vector<int> dnums;
@@ -2689,6 +2693,7 @@ void NonlinearElasticity::evaluate(petsc::Vector & resid)
   resid.copy_values(r.size(), r);
   resid.assemble();
   timer.leave();
+  timer.leave();
 }
 
 void NonlinearElasticity::jacobian(petsc::Matrix & Kstiff)
@@ -2707,6 +2712,7 @@ void NonlinearElasticity::jacobian(petsc::Matrix & Kstiff)
 
   if (coo_mat != Kstiff.mat())
   {
+    timer.enter("Stiffness: padrao COO");
     const size_t ntot = nnz_elem + (size_t) nb * nu * nu;
     coo_i.resize(ntot);
     coo_j.resize(ntot);
@@ -2729,28 +2735,11 @@ void NonlinearElasticity::jacobian(petsc::Matrix & Kstiff)
     coo_mat = Kstiff.mat();
     cout << " Montagem COO: " << ntot << " entradas (" << n_elem << " elementos, "
          << nb << " de fronteira)" << endl;
+    timer.leave();
   }
 
-  #pragma omp parallel
-  {
-    MxFE * local_fe = fespace.createFE();
-    Quadrature * local_qd = Quadrature::create(0, local_fe->get_type());
-    arma::mat Ke(n_dofs, n_dofs);
-
-    #pragma omp for schedule(dynamic)
-    for (int e = 0; e < n_elem; e++)
-    {
-      elem_stiff(e, local_fe, local_qd, Ke);
-      double * dst = coo_v.data() + (size_t) e * ke_sz;
-      for (int a = 0; a < n_dofs; a++)
-        for (int b = 0; b < n_dofs; b++)
-          dst[a * n_dofs + b] = Ke(a, b);
-    }
-
-    delete local_qd;
-    delete local_fe;
-  }
-
+  // fronteira primeiro: o kernel Kokkos recebe essa parte pronta
+  timer.enter("Stiffness: fronteira");
   if (has_bnd)
   {
     arma::mat belmat(nu, nu);
@@ -2766,10 +2755,36 @@ void NonlinearElasticity::jacobian(petsc::Matrix & Kstiff)
     }
   }
   if (bfe != NULL) delete bfe;
+  timer.leave();
 
-  Kstiff.set_values_coo(coo_v.data(), INSERT_VALUES);
+  if (!kernel_stiffness(Kstiff, coo_v, nnz_elem))
+  {
+    #pragma omp parallel
+    {
+      MxFE * local_fe = fespace.createFE();
+      Quadrature * local_qd = Quadrature::create(0, local_fe->get_type());
+      arma::mat Ke(n_dofs, n_dofs);
 
+      #pragma omp for schedule(dynamic)
+      for (int e = 0; e < n_elem; e++)
+      {
+        elem_stiff(e, local_fe, local_qd, Ke);
+        double * dst = coo_v.data() + (size_t) e * ke_sz;
+        for (int a = 0; a < n_dofs; a++)
+          for (int b = 0; b < n_dofs; b++)
+            dst[a * n_dofs + b] = Ke(a, b);
+      }
+
+      delete local_qd;
+      delete local_fe;
+    }
+
+    Kstiff.set_values_coo(coo_v.data(), INSERT_VALUES);
+  }
+
+  timer.enter("Stiffness: Dirichlet");
   apply_boundary(Kstiff);
+  timer.leave();
 
   timer.leave();
 }

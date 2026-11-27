@@ -268,14 +268,14 @@ else
     echo "[IGNORED] amgx_custom"
 fi
 
-# Variante do PETSc: "kokkos-sm<arch>" (CUDA + Kokkos, padrao) ou "cpu" (--petsc-no-kokkos).
+# Variante do PETSc: "kokkos-omp-sm<arch>" (CUDA + Kokkos com OpenMP, padrao) ou "cpu" (--petsc-no-kokkos).
 # O build.sh/meta.yaml da receita leem CARDIAX_PETSC_KOKKOS e CARDIAX_PETSC_CUDA_ARCH.
 # A arch (PETSC_CUDA_ARCH) ja foi resolvida na deteccao de GPU, no inicio do script.
 if [ "$PETSC_KOKKOS" = true ] && [ "$IGNORE_PETSC" = false ]; then
     echo "PETSc with Kokkos/CUDA, arch sm_$PETSC_CUDA_ARCH"
     export CARDIAX_PETSC_KOKKOS=1
     export CARDIAX_PETSC_CUDA_ARCH="$PETSC_CUDA_ARCH"
-    PETSC_VARIANT="kokkos-sm$PETSC_CUDA_ARCH"
+    PETSC_VARIANT="kokkos-omp-sm$PETSC_CUDA_ARCH"   # Kokkos com Serial + OpenMP + CUDA
     PETSC_SPEC="petsc_custom=*=kokkos*"
 else
     export CARDIAX_PETSC_KOKKOS=0
@@ -307,11 +307,17 @@ if [ "$IGNORE_ARMA" = false ]; then DEPS+=(armadillo_custom); fi
 if [ "$IGNORE_AMGX" = false ]; then DEPS+=(amgx_custom); fi
 if [ "$IGNORE_PETSC" = false ]; then DEPS+=("$PETSC_SPEC"); fi
 
+# nvcc: o Cardiax compila a montagem Kokkos (src/pdes/kokkos) com o nvcc_wrapper
+# do Kokkos que o PETSc instalou, e o nvcc_wrapper precisa do nvcc no env.
+NVCC_DEPS=()
+if [ "$PETSC_KOKKOS" = true ] && [ "$IGNORE_PETSC" = false ]; then NVCC_DEPS+=("cuda-nvcc=12"); fi
+
 conda create -n cardiax_env \
     -c "file://$CONDA_BLD_PATH" \
     -c conda-forge -c nvidia \
     "${DEPS[@]}" \
     cuda-nvtx cuda-nvtx-dev cuda-libraries-dev cuda-cudart-dev "cuda-version=12" \
+    "${NVCC_DEPS[@]}" \
     cmake make gxx_linux-64 gcc_linux-64 gfortran_linux-64 \
     python=3.10 mpich pkg-config -y
 

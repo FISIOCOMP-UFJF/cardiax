@@ -75,6 +75,10 @@ if [ "${CARDIAX_PETSC_KOKKOS:-0}" = "1" ]; then
     --with-cuda-lib="-L$PREFIX/lib -lcudart -lcufft -lcublas -lcusparse -lcusolver -lcurand -L$PREFIX/lib/stubs -lcuda"
     --download-kokkos
     --download-kokkos-kernels
+    # OpenMP: o kokkos.py do PETSc liga Kokkos_ENABLE_OPENMP quando acha OpenMP, e o
+    # Kokkos fica com Serial + OpenMP + CUDA. O Cardiax usa esse mesmo Kokkos para rodar
+    # a montagem da mecanica tanto em threads na CPU quanto na GPU.
+    --with-openmp=1
     # o libkokkos*.so depende do libmpicxx do mpich (dependencia indireta); sem rpath-link
     # o ld so avisa, mas o configure 3.19 trata o aviso como falha ("could not be used")
     LDFLAGS="-Wl,-rpath-link,$PREFIX/lib"
@@ -108,3 +112,11 @@ make PETSC_DIR=$PWD PETSC_ARCH=arch-linux2-c-opt all
 
 # Instalação
 make PETSC_DIR=$PWD PETSC_ARCH=arch-linux2-c-opt install
+
+# O KokkosConfig.cmake instalado aponta CUDA::cudart/CUDA::cuda_driver para a raiz CUDA
+# falsa e para o env de build, que somem depois do conda-build. Troca pelos do env final.
+if [ "${CARDIAX_PETSC_KOKKOS:-0}" = "1" ] && [ -f "$PREFIX/lib/cmake/Kokkos/KokkosConfig.cmake" ]; then
+  sed -i -e "s#$CUDA_ROOT/lib#$PREFIX/lib#g" \
+         -e "s#$BUILD_PREFIX/targets/x86_64-linux/include#$PREFIX/targets/x86_64-linux/include#g" \
+         "$PREFIX/lib/cmake/Kokkos/KokkosConfig.cmake"
+fi

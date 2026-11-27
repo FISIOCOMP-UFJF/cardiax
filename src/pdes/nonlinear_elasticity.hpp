@@ -398,6 +398,16 @@ protected:
                             const std::vector<int> & bdof,
                             const int cavity_marker = MARKER_LV);
 
+  //! Montagem por kernel (Kokkos, ver UpdatedLagrangian). Devolvem false
+  //! quando nao ha kernel ativo/suportado; ai evaluate()/jacobian() usam o
+  //! laco OpenMP com elem_resid/elem_stiff.
+  //! kernel_residual preenche Re_buf (n_elem x n_dofs). kernel_stiffness
+  //! recebe coo_v com a parte da fronteira ja preenchida (a partir de
+  //! nnz_elem) e ja passa os valores para K (MatSetValuesCOO).
+  virtual bool kernel_residual(std::vector<double> & Re_buf) { return false; }
+  virtual bool kernel_stiffness(petsc::Matrix & K, std::vector<double> & coo_v,
+                                size_t nnz_elem) { return false; }
+
   //! Compute stiffness matrix at the element
   virtual void elem_resid (const int iel, const MxFE * fe,
                            const Quadrature * qd, arma::vec & Re);

@@ -40,6 +40,9 @@ void Kerkoff2003::equation(const double time,
   values[1] = 0.0; //the lat is constant
 
   double _time = time-(lat/1000.0); //
+  // Varios batimentos: a ativacao se repete a cada periodo (antes de lat segue 0)
+  if (period_s > 0.0 && _time > 0.0)
+    _time = std::fmod(_time, period_s);
   double tmax = b * (ls0 - ld);
   if (_time < 0.0 || _time > tmax)
     active_stress = 0.0;

@@ -9,7 +9,7 @@
  * What is covered and why:
  *  - electromech: the cook's beam case runs and deforms.
  *  - cardiac_cycle with each circulation model:
- *      legacy (tabulated curve): the prescribed pressure reaches the cavity,
+ *      Shavik (tabulated curve): the prescribed pressure reaches the cavity,
  *      -circ 1 (Regazzoni): total blood volume conserved, the 3D volume follows the 0D one,
  *      -pw 1 (piecewise five-phase): the phases advance in order, the pressure ramp
  *      of PRELOAD is prescribed, the isovolumic contraction keeps its volume and the
@@ -139,20 +139,20 @@ TEST_CASE("electromech: an unknown EP model is an error")
   CHECK(r.exit_code != 0);
 }
 
-// ---- cardiac_cycle, legacy --------------------------------------------------
+// ---- cardiac_cycle, Shavik --------------------------------------------------
 
-TEST_CASE("cardiac_cycle legacy: the curve drives the cavity and the volume responds")
+TEST_CASE("cardiac_cycle Shavik: the curve drives the cavity and the volume responds")
 {
-  write_ta_curve("legacy");
-  const AppResult r = cycle("legacy", "-t 30 -ta_curve ta.txt");
+  write_ta_curve("shavik");
+  const AppResult r = cycle("shavik", "-t 30 -ta_curve ta.txt");
   CHECK_MSG(r.exit_code == 0, tail(r.log));
   CHECK(r.log.find("flags desta rodada") != std::string::npos);
 
-  const arma::mat h = read_table(history("legacy", "_pvloop.txt"));
+  const arma::mat h = read_table(history("shavik", "_pvloop.txt"));
   REQUIRE(h.n_rows >= 25);
   CHECK(h.is_finite());
-  CHECK_GOLDEN("cycle.legacy.vlv_last", h(h.n_rows - 1, 2), 1e-5);
-  CHECK_GOLDEN("cycle.legacy.plv_last", h(h.n_rows - 1, 1), 1e-5);
+  CHECK_GOLDEN("cycle.shavik.vlv_last", h(h.n_rows - 1, 2), 1e-5);
+  CHECK_GOLDEN("cycle.shavik.plv_last", h(h.n_rows - 1, 1), 1e-5);
 }
 
 // ---- cardiac_cycle, Regazzoni -----------------------------------------------
@@ -358,15 +358,15 @@ TEST_CASE("cardiac_cycle: Kerckhoffs model, activated by the LAT")
 
 // ---- Checkpoint -------------------------------------------------------------
 
-TEST_CASE("cardiac_cycle: restart continues the legacy run exactly")
+TEST_CASE("cardiac_cycle: restart continues the Shavik run exactly")
 {
-  REQUIRE(cycle_serial("chk_legacy_full", "-t 20 -save_state 5").exit_code == 0);
-  fs::create_directories("chk_legacy_rest");
-  fs::copy_file("chk_legacy_full/checkpoint_t_10.00ms.h5", "chk_legacy_rest/start.h5",
+  REQUIRE(cycle_serial("chk_shavik_full", "-t 20 -save_state 5").exit_code == 0);
+  fs::create_directories("chk_shavik_rest");
+  fs::copy_file("chk_shavik_full/checkpoint_t_10.00ms.h5", "chk_shavik_rest/start.h5",
                 fs::copy_options::overwrite_existing);
-  const AppResult r = cycle_serial("chk_legacy_rest", "-t 20 -save_state 5 -restore start.h5");
+  const AppResult r = cycle_serial("chk_shavik_rest", "-t 20 -save_state 5 -restore start.h5");
   CHECK_MSG(r.exit_code == 0, tail(r.log));
-  check_checkpoints_match("chk_legacy_full", "chk_legacy_rest", {"15.00", "20.00"});
+  check_checkpoints_match("chk_shavik_full", "chk_shavik_rest", {"15.00", "20.00"});
 }
 
 TEST_CASE("cardiac_cycle: restart continues the -circ 1 run exactly")

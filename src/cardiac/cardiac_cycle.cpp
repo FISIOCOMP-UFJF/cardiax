@@ -8,7 +8,7 @@
 #include "util/command_line_args.h"
 #include "util/pugixml.hpp"
 #include "cardiac_cycle.hpp"
-#include "legacy_circulation.hpp"
+#include "shavik_circulation.hpp"
 #include "regazzoni_circulation.hpp"
 #include "piecewise_circulation.hpp"
 
@@ -18,7 +18,7 @@ namespace
 constexpr int kLvMarker = 30;
 constexpr int kRvMarker = 20;
 
-// Unico item do <pvloop> usado fora do LegacyCirculation: a escala de Ta dos
+// Unico item do <pvloop> usado fora do ShavikCirculation: a escala de Ta dos
 // modelos fenomenologicos. Com o TOML vira [cell_model].ta_ref.
 double read_T_ref(const std::string &mshfile)
 {
@@ -31,7 +31,7 @@ double read_T_ref(const std::string &mshfile)
   return a ? a.as_double() : 1.0;
 }
 
-// -circ 1 -> Regazzoni, -pw 1 -> por fases, nenhum -> legado
+// -circ 1 -> Regazzoni, -pw 1 -> por fases, nenhum -> Shavik
 std::unique_ptr<CirculationModel> select_circulation()
 {
   const int use_circ = CommandLineArgs::read("-circ", 0,
@@ -45,7 +45,7 @@ std::unique_ptr<CirculationModel> select_circulation()
 
   if (use_circ) return std::unique_ptr<CirculationModel>(new RegazzoniCirculation());
   if (use_pw)   return std::unique_ptr<CirculationModel>(new PiecewiseCirculation());
-  return std::unique_ptr<CirculationModel>(new LegacyCirculation());
+  return std::unique_ptr<CirculationModel>(new ShavikCirculation());
 }
 } // namespace
 
@@ -91,7 +91,7 @@ void CardiacElectromechanic::config(const std::string &basename)
   const RunPlan &plan = circulation->plan();
   cout << " Circulation model: " << circulation->name() << endl;
 
-  // Passo da EP: -dt, ou o que o modelo de circulacao sugere (legado: um passo
+  // Passo da EP: -dt, ou o que o modelo de circulacao sugere (Shavik: um passo
   // por amostra da curva), ou o default do modelo celular
   const double dt_cli = CommandLineArgs::read("-dt", -1.0,
       "EP time step [ms]; default depends on the cell model", "time");
@@ -109,6 +109,13 @@ void CardiacElectromechanic::config(const std::string &basename)
         "Cell warm-up BCL [ms] (default: heart period)", "warmup");
     const double bcl = (bcl_cli > 0.0) ? bcl_cli : plan.period_ms;
     ephy.set_warmup_bcl(bcl);
+    // Kerckhoffs dispara uma vez so por no (t = lat); com -beats > 1 a
+    // ativacao tem de se repetir a cada periodo. Com 1 batimento nada muda.
+    if (cellmodel == "Kerkoff2003" && plan.beats > 1)
+    {
+      Kerkoff2003::set_period_ms(plan.period_ms);
+      cout << " Kerckhoffs: activation repeated every " << plan.period_ms << " ms (lat + k*period)" << endl;
+    }
     cout << " Heart period = " << plan.period_ms << " ms | run = " << plan.beats
          << " beat(s) | EP span = " << T << " ms | warm-up BCL = " << bcl << " ms" << endl;
   }

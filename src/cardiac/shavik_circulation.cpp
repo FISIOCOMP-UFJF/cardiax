@@ -1,4 +1,4 @@
-#include "legacy_circulation.hpp"
+#include "shavik_circulation.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -7,7 +7,7 @@
 using std::cout;
 using std::endl;
 
-void LegacyCirculation::configure(const std::string & mshfile, const TimeBase & tb)
+void ShavikCirculation::configure(const std::string & mshfile, const TimeBase & tb)
 {
   base_ = mshfile;
 
@@ -48,7 +48,7 @@ void LegacyCirculation::configure(const std::string & mshfile, const TimeBase & 
     p_rv_.push_back(biv ? node.attribute("pressure_rv").as_double() : 0.0);
   }
   if (p_lv_.empty())
-    throw std::runtime_error("Caminho legado: o <pvloop> da malha nao tem "
+    throw std::runtime_error("Circulacao Shavik: o <pvloop> da malha nao tem "
                              "nenhum <step>. Use -circ 1 ou -pw 1, ou forneca a curva.");
   cout << " pvloop curve: " << p_lv_.size() << " step(s)" << endl;
 
@@ -59,7 +59,7 @@ void LegacyCirculation::configure(const std::string & mshfile, const TimeBase & 
   const double total_ms = pv.attribute("total_time").as_double();
   const int    size     = static_cast<int>(p_lv_.size());
   if (size < 2 || total_ms <= 0.0)
-    throw std::runtime_error("Caminho legado: <pvloop> sem total_time/steps validos.");
+    throw std::runtime_error("Circulacao Shavik: <pvloop> sem total_time/steps validos.");
   if (total_ms < 50.0)
     throw std::runtime_error("<pvloop total_time=\"" + std::to_string(total_ms) +
         "\"> parece estar em SEGUNDOS. O cardiax usa ms: multiplique por 1000 "
@@ -86,7 +86,7 @@ void LegacyCirculation::configure(const std::string & mshfile, const TimeBase & 
   plan_.store_stress      = true;
 }
 
-void LegacyCirculation::do_begin()
+void ShavikCirculation::do_begin()
 {
   // O vetor ja vem com a curva; um elemento extra guarda a ultima escrita.
   p_lv_.push_back(0.0);
@@ -112,12 +112,12 @@ void LegacyCirculation::do_begin()
   open_history(base_ + "_pvloop.txt", "");
 }
 
-void LegacyCirculation::announce(const StepContext & s)
+void ShavikCirculation::announce(const StepContext & s)
 {
   if (s.log) print_status(s, "");
 }
 
-void LegacyCirculation::advance(const StepContext & s)
+void ShavikCirculation::advance(const StepContext & s)
 {
   const double pi = 3.14159265358979323846;
   const double DT = s.dt_ms;
@@ -224,11 +224,11 @@ void LegacyCirculation::advance(const StepContext & s)
              << p_rv_[i] << " " << volume_rv_[i] << endl;
 }
 
-void LegacyCirculation::end()
+void ShavikCirculation::end()
 {
   if (history_.is_open()) history_.close();
 }
-void LegacyCirculation::save_state(State & st) const
+void ShavikCirculation::save_state(State & st) const
 {
   // Historicos inteiros: o Adams-Bashforth e as vazoes leem passos anteriores,
   // e p_lv_ guarda tambem o resto da curva tabelada.
@@ -242,7 +242,7 @@ void LegacyCirculation::save_state(State & st) const
   st["reservoirs"] = { V_LP0_, V_art0_, V_ven0_, V_LA0_ };
 }
 
-void LegacyCirculation::restore_state(const State & st)
+void ShavikCirculation::restore_state(const State & st)
 {
   p_lv_      = state_entry(st, "p_lv");
   p_rv_      = state_entry(st, "p_rv");

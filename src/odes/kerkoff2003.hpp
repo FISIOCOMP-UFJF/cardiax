@@ -29,9 +29,14 @@ class Kerkoff2003 : public CellModel
   
   /// Compute RHS equations for the MS model
   virtual void equation(const double time, const double * sv, double * values);
+
+  //! Periodo de repeticao da ativacao [ms]. 0 (default) = um unico disparo em
+  //! t = lat; > 0 = dispara de novo em lat + k*periodo (varios batimentos).
+  static void set_period_ms(double p) { period_s = p / 1000.0; }
  
   private:
     double active_stress; 
+    static inline double period_s = 0.0;   // [s], unidade nativa do modelo
 };
 
 #endif

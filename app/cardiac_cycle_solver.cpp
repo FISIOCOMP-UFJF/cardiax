@@ -24,7 +24,7 @@ void usage()
   cout << "    -cond <condtype>   conductivity type (0 1 ... 5)" << endl;
   cout << "    -num_threads <n>   OpenMP threads" << endl;
   cout << "    -amgx <file>       AMGX config (./configs/CG_DILU.json)" << endl;
-  cout << endl << " Circulation model (default: legacy pressure curve)" << endl;
+  cout << endl << " Circulation model (default: Shavik pressure curve)" << endl;
   cout << "    -circ <0|1>        closed-loop 0D circulation (Regazzoni 2022)" << endl;
   cout << "    -pw   <0|1>        piecewise PV loop: five-phase controller" << endl;
   cout << "                       (preload, IVC, ejection into a 3-element Windkessel, IVR," << endl;
@@ -34,12 +34,12 @@ void usage()
   cout << endl << " Time" << endl;
   cout << "    -dt   <ms>         EP step (default: Kerkoff2003 1.0, ToRORdLand 0.02)" << endl;
   cout << "    -dt_mech <ms>      coupling step (default 1.0); the EP runs dt_mech/dt" << endl;
-  cout << "                       steps per coupling step. Ignored by the legacy model." << endl;
+  cout << "                       steps per coupling step. Ignored by the Shavik model." << endl;
   cout << "    -t    <ms>         with -circ/-pw: MAXIMUM time (reduces -beats);" << endl;
-  cout << "                       legacy: duration of the run" << endl;
+  cout << "                       Shavik: duration of the run" << endl;
   cout << "    -bcl  <ms>         cell warm-up BCL (default: the cardiac period)" << endl;
   cout << endl << " Output and diagnostics" << endl;
-  cout << "    -prc  <n>          save the mesh every n steps (legacy 1, others 8)" << endl;
+  cout << "    -prc  <n>          save the mesh every n steps (Shavik 1, others 8)" << endl;
   cout << "    -logc <n>          detailed log every n steps (25)" << endl;
   cout << "    -dumpflags <0|1>   print every flag read, [cli]/[default] (1)" << endl;
   cout << endl << " Checkpoint" << endl;
@@ -95,7 +95,7 @@ int main(int argc, const char* argv[])
     model.config(basename);
     cout << "Config OK" << endl;
     model.ref().set_conductivity(condtype);
-    // O modelo de circulacao (legado, -circ 1 ou -pw 1) e escolhido em config()
+    // O modelo de circulacao (Shavik, -circ 1 ou -pw 1) e escolhido em config()
     cout << "Iniciando solve" << endl;
     model.solve();
   }

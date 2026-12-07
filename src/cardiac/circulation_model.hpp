@@ -16,7 +16,7 @@
 //  CirculationModel e dono do que muda: de onde vem a pressao das cavidades
 //  a cada passo.
 //
-//    LegacyCirculation     curva de pressao tabelada no <pvloop> + Windkessel
+//    ShavikCirculation     curva de pressao tabelada no <pvloop> + Windkessel
 //    RegazzoniCirculation  circulacao 0D fechada (Regazzoni 2022), -circ 1
 //    PiecewiseCirculation  PV loop por fases (Wang et al. 2025),   -pw 1
 //
@@ -47,7 +47,7 @@ public:
 struct TimeBase
 {
   double ceiling_ms = -1.0;  //!< -t: TETO da rodada; <= 0 se ausente
-  double step_ms    = 1.0;   //!< -dt_mech: passo de acoplamento. O legado o
+  double step_ms    = 1.0;   //!< -dt_mech: passo de acoplamento. O Shavik o
                              //!< ignora: seu passo e a amostragem da curva.
   int    beats      = 1;     //!< -beats
   double period_ms  = -1.0;  //!< -rr: periodo cardiaco; <= 0 = o de cada modelo

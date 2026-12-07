@@ -17,7 +17,7 @@ set(CARDIAC_SRC
     electromechanic.cpp
     coupled_purkinje.cpp
     circulation_model.cpp
-    legacy_circulation.cpp
+    shavik_circulation.cpp
     piecewise_circulation.cpp
     regazzoni_circulation.cpp
     cell_coupling.cpp

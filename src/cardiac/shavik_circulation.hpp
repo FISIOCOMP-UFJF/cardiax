@@ -1,18 +1,18 @@
-#ifndef LEGACY_CIRCULATION_HPP
-#define LEGACY_CIRCULATION_HPP
+#ifndef SHAVIK_CIRCULATION_HPP
+#define SHAVIK_CIRCULATION_HPP
 
 #include <string>
 #include <vector>
 #include "circulation_model.hpp"
 
-//! Caminho legado: o VD segue a curva de pressao tabelada no <pvloop> da
+//! Circulacao Shavik: o VD segue a curva de pressao tabelada no <pvloop> da
 //! malha, e a pressao do VE sai de um Windkessel com atrio esquerdo
 //! (Adams-Bashforth de 4a ordem + Newton sobre o volume da cavidade).
-class LegacyCirculation : public CirculationModel
+class ShavikCirculation : public CirculationModel
 {
 public:
   const char * name() const override
-  { return "Circulacao legada (curva do <pvloop> + Windkessel)"; }
+  { return "Circulacao Shavik (curva do <pvloop> + Windkessel)"; }
 
   void configure(const std::string & mshfile, const TimeBase & tb) override;
   void announce(const StepContext & s) override;

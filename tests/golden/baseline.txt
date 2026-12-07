@@ -42,8 +42,8 @@ cell.ToRORdLand.ta50ms 2.4063988029957
 cell.ToRORdLand.v50ms 19.125699967957
 cycle.circ.plv_last 1041.032978
 cycle.circ.vlv_last 109.907002
-cycle.legacy.plv_last 1958.11
-cycle.legacy.vlv_last 91.2344
+cycle.shavik.plv_last 1958.11
+cycle.shavik.vlv_last 91.2344
 cycle.pw.vlv_last 79.053464328
 eikonal.cable.latmax 107.321
 eikonal.cube.latmax 15588.5

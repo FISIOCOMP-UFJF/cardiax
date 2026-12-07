@@ -14,7 +14,7 @@
  *    solved exactly: the five phases in order and at the prescribed times, the preload
  *    ramp, the 3-element Windkessel (affine law and drain), the valve rules, the exact
  *    volume of the isovolumic phases, stroke volume and ejection fraction.
- *  - CirculationModel implementations (Regazzoni, Piecewise, Legacy) driven through
+ *  - CirculationModel implementations (Regazzoni, Piecewise, Shavik) driven through
  *    the CavityMechanics interface by a lumped mock, so that the couplings run in
  *    milliseconds: the pressure inversion reproduces the 0D volume, the -t ceiling
  *    reduces the beats, the run plan is right, and save_state/restore_state continue a
@@ -37,7 +37,7 @@
 #include "cardiac/circulation_model.hpp"
 #include "cardiac/regazzoni_circulation.hpp"
 #include "cardiac/piecewise_circulation.hpp"
-#include "cardiac/legacy_circulation.hpp"
+#include "cardiac/shavik_circulation.hpp"
 #include "cardiac/cell_coupling.hpp"
 #include "odes/torord_land.hpp"
 #include "cardiac/uvc/kdtree_uvc.hpp"
@@ -989,7 +989,7 @@ TEST_CASE("CirculationModel: restore_state with a missing entry throws")
   CHECK_THROWS(p.restore_state(empty));
 }
 
-// ---- LegacyCirculation ------------------------------------------------------
+// ---- ShavikCirculation ------------------------------------------------------
 
 namespace
 {
@@ -1016,13 +1016,13 @@ std::string pvloop_mesh(double total_ms, int steps, bool biv = false)
 
 } // namespace
 
-TEST_CASE("LegacyCirculation: the coupling step is the sampling of the curve, and -t cuts it")
+TEST_CASE("ShavikCirculation: the coupling step is the sampling of the curve, and -t cuts it")
 {
   write_text("l.xml", pvloop_mesh(100.0, 11));
   {
-    LegacyCirculation l;
+    ShavikCirculation l;
     TimeBase tb;
-    tb.step_ms = 0.5;   // ignored by the legacy model
+    tb.step_ms = 0.5;   // ignored by the Shavik model
     l.configure("l.xml", tb);
     CHECK_EQ(l.plan().nsteps, 10);
     CHECK_NEAR(l.plan().step_ms, 10.0, 1e-12);
@@ -1031,7 +1031,7 @@ TEST_CASE("LegacyCirculation: the coupling step is the sampling of the curve, an
     CHECK(l.plan().store_stress);
   }
   {
-    LegacyCirculation l;
+    ShavikCirculation l;
     TimeBase tb;
     tb.ceiling_ms = 50.0;
     l.configure("l.xml", tb);
@@ -1039,11 +1039,11 @@ TEST_CASE("LegacyCirculation: the coupling step is the sampling of the curve, an
   }
 }
 
-TEST_CASE("LegacyCirculation: malformed curves are rejected")
+TEST_CASE("ShavikCirculation: malformed curves are rejected")
 {
   write_text("e.xml", "<mesh><pvloop total_time=\"100\"></pvloop></mesh>");
   write_text("s.xml", pvloop_mesh(1.0, 5));   // total_time in seconds
-  LegacyCirculation a, b;
+  ShavikCirculation a, b;
   TimeBase tb;
   CHECK_THROWS(a.configure("e.xml", tb));
   CHECK_THROWS(b.configure("s.xml", tb));
@@ -1051,7 +1051,7 @@ TEST_CASE("LegacyCirculation: malformed curves are rejected")
 
 namespace
 {
-//! The legacy Newton matches volume_total() to the LV of the 0D model: only one cavity here
+//! The Shavik Newton matches volume_total() to the LV of the 0D model: only one cavity here
 struct OneCavity : public LumpedCavity
 {
   std::vector<double> plv, prv;
@@ -1065,10 +1065,10 @@ struct OneCavity : public LumpedCavity
 };
 }
 
-TEST_CASE("LegacyCirculation: Newton on the volume, with the Windkessel volumes conserved")
+TEST_CASE("ShavikCirculation: Newton on the volume, with the Windkessel volumes conserved")
 {
   write_text("l.xml", pvloop_mesh(100.0, 11));
-  LegacyCirculation l;
+  ShavikCirculation l;
   TimeBase tb;
   l.configure("l.xml", tb);
 
@@ -1089,10 +1089,10 @@ TEST_CASE("LegacyCirculation: Newton on the volume, with the Windkessel volumes 
   CHECK_MSG(total.max() - total.min() < 1.0, "blood volume drift " << total.max() - total.min() << " mL");
 }
 
-TEST_CASE("LegacyCirculation: with biv, the RV pressure comes from the table")
+TEST_CASE("ShavikCirculation: with biv, the RV pressure comes from the table")
 {
   write_text("b.xml", pvloop_mesh(100.0, 11, true));
-  LegacyCirculation l;
+  ShavikCirculation l;
   TimeBase tb;
   l.configure("b.xml", tb);
   OneCavity mech;
@@ -1102,12 +1102,12 @@ TEST_CASE("LegacyCirculation: with biv, the RV pressure comes from the table")
   l.end();
 }
 
-TEST_CASE("LegacyCirculation: save and restore continue the run exactly")
+TEST_CASE("ShavikCirculation: save and restore continue the run exactly")
 {
   write_text("l.xml", pvloop_mesh(100.0, 21));
   TimeBase tb;
 
-  LegacyCirculation full;
+  ShavikCirculation full;
   full.configure("l.xml", tb);
   OneCavity m1;
   full.begin(m1);
@@ -1120,7 +1120,7 @@ TEST_CASE("LegacyCirculation: save and restore continue the run exactly")
   full.save_state(ref);
   full.end();
 
-  LegacyCirculation again;
+  ShavikCirculation again;
   again.configure("l.xml", tb);
   OneCavity m2 = m_cut;
   again.begin(m2);

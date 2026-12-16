@@ -77,6 +77,10 @@ private:
   //! Grava Vm e Ta por no, no mesmo ritmo do campo de deslocamento
   void save_node_fields(int frame);
 
+  //! Le -ecg (eletrodos) e as condutividades e configura o pseudo-ECG da EP
+  void configure_ecg();
+  arma::mat x_ecg;                 //!< coordenadas atuais por no (n_points x 3) para o ECG
+
   // ---- componentes ------------------------------------------------------
   EikonalReactive   ephy;
   UpdatedLagrangian elas;

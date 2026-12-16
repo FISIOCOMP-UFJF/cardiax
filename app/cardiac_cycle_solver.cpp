@@ -45,6 +45,13 @@ void usage()
   cout << endl << " Checkpoint" << endl;
   cout << "    -save_state <ms>   save the full state every <ms> (checkpoint_t_<t>ms.h5 in the CWD)" << endl;
   cout << "    -restore <file>    restart from a checkpoint (same mesh and flags as the original run)" << endl;
+  cout << endl << " Pseudo-ECG (ionic cell models only)" << endl;
+  cout << "    -ecg  <file>       electrodes, one 'x y z' or 'name x y z' per line, in mesh units;" << endl;
+  cout << "                       computed on the deformed geometry, written to" << endl;
+  cout << "                       <mesh.xml>_ecg.dat every coupling step" << endl;
+  cout << "    -ecg_sigma_b <s>   bulk (torso) conductivity (20)" << endl;
+  cout << "    -ecg_cond <type>   isotropic | transversely_isotropic | orthotropic" << endl;
+  cout << "    -ecg_sigma_l/_t/_n tissue conductivities (Monodomain defaults)" << endl;
   cout << endl << " Per-model flags (-circ, -pw, cell model, mechano-electric feedback):" << endl;
   cout << " see the flag table, or the block \"flags desta rodada\" printed at the" << endl;
   cout << " end of the configuration." << endl;

@@ -70,9 +70,6 @@ protected:
   //! Nodes to apply stimulus
   std::set<uint> stim_nodes;
 
-  //! Finite element space of the solution
-  H1FESpace fespace;
-
   //! Vector previous transmembrane potential
   //arma::vec vm0;
   
@@ -103,8 +100,8 @@ protected:
   //! Assemble mass and stiffness matrix for solving monodomain
   virtual void assemble_matrices();
 
-  //! Compute element conductivity tensor
-  void calc_cond_tensor(const int index, const int ndim, arma::mat & sigma);
+  //! Compute element conductivity tensor (includes the fibrosis scaling)
+  void calc_cond_tensor(int index, int ndim, arma::mat & sigma) override;
 
   //! Compute element stiffness matrix
   virtual void calc_elmat_stiff(const int eindex, const FiniteElement & fe,
@@ -114,10 +111,6 @@ protected:
   void calc_elmat_mass(const int eindex, const FiniteElement & fe,
                        arma::mat & elmat);
 
-  //! Compute pseudo-ECG at each electrode and append one row to the ECG file.
-  //! Uses the anisotropic form: phi_e = -(1/4pi) * integral( sigma*grad(Vm) . r/|r|^3 )
-  void compute_pseudo_ecg();
-  
   //! Advance systems of ODEs in time
   void solve_odes();
 
@@ -126,12 +119,6 @@ protected:
     
   //! Checkpoint interval in milliseconds (ms)
   double checkpoint_interval;
-
-  //! Electrode positions for pseudo-ECG (each column/row is a point x,y,z)
-  std::vector<arma::vec3> ecg_electrodes;
-
-  //! Output file stream for pseudo-ECG time series
-  std::ofstream ecg_file;
 
   //! Filename for the HDF5 output (stored to delay opening)
   std::string out_filename;

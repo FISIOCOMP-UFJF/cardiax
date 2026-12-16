@@ -22,7 +22,7 @@ private:
     bool stim_apply;
     bool stim_apply_nodes;
     CondTensorType condtype;
-    H1FESpace fespace;
+    // fespace: herdado de CardiacProblem
 
     std::vector<int>    root_nodes;
     std::vector<double> root_times;
@@ -51,6 +51,23 @@ public:
     void solve() override;
 
     const arma::vec& get_lat() const { return lat; }
+
+    //! Coordenadas atuais de cada no (n_points x 3), da mecanica acoplada.
+    //! O pseudo-ECG deste problema e sempre integrado nessa geometria.
+    void set_current_coordinates(const arma::mat & x) { xcur = x; }
+
+protected:
+    //! Pseudo-ECG na geometria atual (xcur), com a condutividade seguindo as
+    //! fibras deformadas
+    void ecg_integrate(const arma::vec & vm, std::vector<double> & phi) override;
+
+private:
+    //! Coordenadas atuais por no (vazio ate a primeira chamada: usa a malha)
+    arma::mat xcur;
+
+    //! Valores de `cond` com as direcoes deformadas: f = F f0 normalizada,
+    //! s = F s0 ortogonalizada em relacao a f, n = f x s
+    void cond_tensor_deformed(int e, int ndim, const arma::mat & F, arma::mat & sigma);
 };
 
 #endif

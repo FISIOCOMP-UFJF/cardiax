@@ -253,3 +253,111 @@ void EikonalReactive::solve() {
 void EikonalReactive::set_conductivity(int cond) {
     eikonal_solver.set_conductivity(cond);
 }
+
+// ======================================================================
+//  Pseudo-ECG na geometria deformada pela mecanica
+// ======================================================================
+
+void EikonalReactive::cond_tensor_deformed(int e, int ndim, const arma::mat & F,
+                                           arma::mat & sigma)
+{
+  // Os valores principais (sigma_l, sigma_t, sigma_n) sao do tecido; as
+  // direcoes acompanham a deformacao: f = F f0 normalizado, s = F s0
+  // ortogonalizado em relacao a f, n = f x s
+  const arma::vec3 f0 = get_fiber(e), s0 = get_trans(e);
+  arma::vec3 f = F * f0;
+  f /= arma::norm(f, 2);
+  arma::vec3 s = F * s0;
+  s -= arma::dot(s, f) * f;
+  s /= arma::norm(s, 2);
+  const arma::vec3 n = arma::cross(f, s);
+  sigma = cond.at(e, ndim, f, s, n);
+}
+
+void EikonalReactive::ecg_integrate(const arma::vec & vm, std::vector<double> & phi)
+{
+  // Pseudo-ECG na configuracao ATUAL x = X + u (set_current_coordinates):
+  // grad Vm, o volume e a distancia ao eletrodo sao medidos na geometria
+  // deformada. Sem coordenadas da mecanica, x = X (a propria malha).
+  if (xcur.n_rows == 0)
+  {
+    xcur.set_size(mesh->get_n_points(), 3);
+    for (int i = 0; i < mesh->get_n_points(); i++)
+      for (int k = 0; k < 3; k++)
+        xcur(i, k) = mesh->get_point(i)(k);
+  }
+
+  const int nelec = ecg_electrodes.size();
+  const double coef = -1.0 / (4.0 * M_PI * ecg_sigma_b);
+
+  if ((int) xcur.n_rows != mesh->get_n_points() || (int) xcur.n_cols < 3)
+    throw std::runtime_error("[ecg] current coordinates do not match the mesh");
+
+  FiniteElement & fe = fespace.createFE(0);
+  const int ndim = fe.get_ndim();
+  const int ndof = fe.ndofs();
+
+  arma::mat dshape;
+  arma::mat gradn(ndof, ndim);
+  arma::mat sigma(ndim, ndim);
+  arma::mat F(ndim, ndim);
+  arma::vec shape;
+  std::vector<int> dnums;
+  std::vector<arma::vec3> xpts(ndof);
+  arma::vec vm_loc(ndof);
+
+  for(int e = 0; e < mesh->get_n_elements(); e++)
+  {
+    fespace.get_element_dofs(e, dnums);
+    for(int a = 0; a < ndof; a++)
+    {
+      vm_loc(a) = vm(dnums[a]);
+      for(int d = 0; d < 3; d++)
+        xpts[a](d) = xcur(dnums[a], d);
+    }
+
+    Quadrature * qd = Quadrature::create(fe.order(), fe.type());
+    Mapping em0 = fe.get_mapping(e);              // referencia (X)
+    Mapping emx(xpts, ndim, em0.get_index());     // atual (x = X + u)
+
+    for(int q = 0; q < qd->get_num_ipoints(); q++)
+    {
+      const arma::vec & qpoint = qd->get_point(q);
+
+      fe.calc_shape(qpoint, shape);
+      fe.calc_deriv_shape(qpoint, dshape);
+      em0.calc_jacobian(dshape);
+      emx.calc_jacobian(dshape);
+
+      // F = dx/dX = (dx/dxi)(dX/dxi)^-1
+      F = emx.get_jacobian() * em0.get_inv_jacobian();
+      cond_tensor_deformed(e, ndim, F, sigma);
+
+      const double detJxW = qd->get_weight(q) * emx.get_det_jacobian();
+      gradn = dshape * emx.get_inv_jacobian();    // grad_x N   (ndof x ndim)
+      arma::vec sgradVm = sigma * (gradn.t() * vm_loc);
+
+      arma::vec3 xq; xq.zeros();
+      for(int a = 0; a < ndof; a++)
+        xq += shape(a) * xpts[a];
+
+      for(int p = 0; p < nelec; p++)
+      {
+        arma::vec3 r = xq - ecg_electrodes[p];
+        double dist = arma::norm(r, 2);
+        if(dist < 1.0e-12) continue;
+        double inv_r3 = 1.0 / (dist * dist * dist);
+
+        double dotp = 0.0;
+        for(int d = 0; d < ndim; d++)
+          dotp += sgradVm(d) * r(d);
+
+        phi[p] += coef * dotp * inv_r3 * detJxW;
+      }
+    }
+
+    delete qd;
+  }
+
+  delete & fe;
+}

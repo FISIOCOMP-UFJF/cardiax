@@ -8,6 +8,11 @@
 #include "mesh/writer_hdf5.hpp"
 #include "util/parameters.hpp"
 #include "util/toml.hpp"
+#include "fem/fem.h"
+
+#include <fstream>
+#include <string>
+#include <vector>
 
 typedef std::vector<arma::mat33*> ArrayMat33;
 
@@ -197,9 +202,58 @@ public:
   
   //! To measure times
   TimerSection timer;
- 
+
+  // -------------------------------------------------------------------
+  // Pseudo-ECG (comum a todo problema cardiaco que tenha Vm por no)
+  //
+  //   phi(x') = -1/(4 pi sigma_b) * integral( (sigma grad Vm) . (x - x') / |x - x'|^3 )
+  //
+  // Os eletrodos ficam fora do tecido, nas unidades da malha. Cada solver
+  // configura os eletrodos (set_ecg ou read_ecg_toml) e chama
+  // compute_pseudo_ecg com o seu Vm nodal; sem eletrodos, nada acontece.
+  // -------------------------------------------------------------------
+
+  //! Configura os eletrodos e abre o arquivo de saida (uma linha por chamada:
+  //! tempo phi_1 ... phi_n). append = true continua um arquivo existente
+  //! (restart); header = true escreve uma linha de comentario com os nomes.
+  void set_ecg(const std::vector<arma::vec3> & electrodes,
+               const std::vector<std::string> & names,
+               double sigma_b, const std::string & filename,
+               bool append = false, bool header = false);
+
+  //! Le o bloco [ecg] do TOML (sigma_b, leads) e chama set_ecg com output_ecg.dat
+  void read_ecg_toml(const toml::table & cfg);
+
+  //! Ha eletrodos configurados?
+  bool has_ecg() const { return !ecg_electrodes.empty(); }
+
+  //! Calcula o pseudo-ECG a partir de Vm nodal (um valor por dof de fespace)
+  //! e grava uma linha com `time`. Nao faz nada sem eletrodos.
+  void compute_pseudo_ecg(const arma::vec & vm, double time);
+
+  //! Acesso ao modelo de condutividade (para quem nao o configura via TOML)
+  ConductivityModel & conductivity() { return cond; }
+
 protected:
-  
+
+  //! Tensor de condutividade do elemento e. O default usa so `cond` e as
+  //! fibras da malha; o Monodomain sobrescreve para incluir a fibrose.
+  virtual void calc_cond_tensor(int e, int ndim, arma::mat & sigma);
+
+  //! Integral do pseudo-ECG sobre a malha do problema (acumula em phi, uma
+  //! entrada por eletrodo). Virtual para que um problema com outra
+  //! geometria (o EikonalReactive, acoplado a mecanica) integre na sua.
+  virtual void ecg_integrate(const arma::vec & vm, std::vector<double> & phi);
+
+  //! Espaco de elementos finitos da solucao (Vm)
+  H1FESpace fespace;
+
+  //! Eletrodos do pseudo-ECG, condutividade do meio externo e saida
+  std::vector<arma::vec3>  ecg_electrodes;
+  std::vector<std::string> ecg_names;
+  double                   ecg_sigma_b = 20.0;
+  std::ofstream            ecg_file;
+
   bool write_output = true;
   bool re_assembly_mats;
   double timestep;

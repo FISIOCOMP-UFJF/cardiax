@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
+#include <fstream>
+#include <sstream>
+#include <iomanip>
 #include <highfive/highfive.hpp>
 #include "util/command_line_args.h"
 #include "util/pugixml.hpp"
@@ -46,6 +49,49 @@ std::unique_ptr<CirculationModel> select_circulation()
   if (use_circ) return std::unique_ptr<CirculationModel>(new RegazzoniCirculation());
   if (use_pw)   return std::unique_ptr<CirculationModel>(new PiecewiseCirculation());
   return std::unique_ptr<CirculationModel>(new ShavikCirculation());
+}
+
+// Arquivo de eletrodos do pseudo-ECG (-ecg): uma linha por eletrodo,
+// "x y z" ou "nome x y z", nas unidades da malha; '#' comenta o resto da linha.
+void read_ecg_electrodes(const std::string &file,
+                         std::vector<arma::vec3> &electrodes,
+                         std::vector<std::string> &names)
+{
+  std::ifstream in(file.c_str());
+  if (!in.is_open())
+    throw std::runtime_error("-ecg: cannot open electrode file '" + file + "'");
+
+  std::string line;
+  int lineno = 0;
+  while (std::getline(in, line))
+  {
+    lineno++;
+    const std::size_t hash = line.find('#');
+    if (hash != std::string::npos) line.erase(hash);
+
+    std::istringstream ss(line);
+    std::vector<std::string> tok;
+    for (std::string t; ss >> t; ) tok.push_back(t);
+    if (tok.empty()) continue;
+    if (tok.size() != 3 && tok.size() != 4)
+      throw std::runtime_error("-ecg: " + file + ", line " + std::to_string(lineno)
+                               + ": expected 'x y z' or 'name x y z'");
+
+    const std::size_t k = tok.size() - 3;
+    try
+    {
+      electrodes.push_back(arma::vec3({ std::stod(tok[k]), std::stod(tok[k + 1]),
+                                        std::stod(tok[k + 2]) }));
+    }
+    catch (const std::exception &)
+    {
+      throw std::runtime_error("-ecg: " + file + ", line " + std::to_string(lineno)
+                               + ": invalid coordinate");
+    }
+    names.push_back(k ? tok[0] : "elec" + std::to_string(electrodes.size() - 1));
+  }
+  if (electrodes.empty())
+    throw std::runtime_error("-ecg: no electrode in '" + file + "'");
 }
 } // namespace
 
@@ -217,9 +263,61 @@ void CardiacElectromechanic::config(const std::string &basename)
       "Restart from a checkpoint written by -save_state (same flags and mesh)",
       "checkpoint");
 
+  configure_ecg();
+
   if (CommandLineArgs::read("-dumpflags", 1,
         "print all flags used after config()", "Diagnosis"))
     CommandLineArgs::dump(cout);
+}
+
+void CardiacElectromechanic::configure_ecg()
+{
+  const std::string ecg_file = CommandLineArgs::read("-ecg", std::string(""),
+      "Pseudo-ECG: electrode file, one 'x y z' or 'name x y z' per line (mesh units)", "ecg");
+  const double sigma_b = CommandLineArgs::read("-ecg_sigma_b", 20.0,
+      "Pseudo-ECG: bulk (torso) conductivity", "ecg");
+  const std::string cond_type = CommandLineArgs::read("-ecg_cond",
+      std::string("transversely_isotropic"),
+      "Pseudo-ECG: tissue conductivity type (isotropic | transversely_isotropic | orthotropic)", "ecg");
+  const double sl = CommandLineArgs::read("-ecg_sigma_l", 0.0001334,
+      "Pseudo-ECG: tissue conductivity along the fibre", "ecg");
+  const double st = CommandLineArgs::read("-ecg_sigma_t", 0.0000176,
+      "Pseudo-ECG: tissue conductivity along the sheet", "ecg");
+  const double sn = CommandLineArgs::read("-ecg_sigma_n", 0.0000176,
+      "Pseudo-ECG: tissue conductivity along the sheet normal", "ecg");
+
+  if (ecg_file.empty()) return;
+
+  // O pseudo-ECG precisa de Vm: o estado 0 do Kerckhoffs e o comprimento do
+  // elemento contratil, nao um potencial
+  if (cell.vm_var < 0)
+  {
+    cout << " *** -ecg given, but the cell model has no membrane potential;"
+         << " pseudo-ECG disabled." << endl;
+    return;
+  }
+
+  // O eikonal nao usa condutividades para propagar; elas entram aqui so no
+  // pseudo-ECG (sigma grad Vm), com os mesmos defaults do Monodomain
+  ConductivityModel &cond = ephy.conductivity();
+  cond.set_type(ConductivityModel::from_string(cond_type));
+  cond.set_default({ sl, st, sn });
+
+  std::vector<arma::vec3>  electrodes;
+  std::vector<std::string> names;
+  read_ecg_electrodes(ecg_file, electrodes, names);
+
+  // Ao lado da malha, como o historico da circulacao. Num -restore o arquivo
+  // continua (os passos entre o checkpoint e o fim da rodada anterior repetem).
+  ephy.set_ecg(electrodes, names, sigma_b, filename + "_ecg.dat",
+               !restore_file.empty(), true);
+  // ostringstream proprio: o cout pode estar em formato fixo com poucas casas,
+  // o que imprimiria condutividades da ordem de 1e-4 como 0.000
+  std::ostringstream sig;
+  sig << std::scientific << std::setprecision(4) << sl << ", " << st << ", " << sn;
+  cout << " Pseudo-ECG every coupling step, on the deformed geometry"
+       << " (x = X + u, fibres rotated by F), tissue conductivity " << cond_type
+       << " (" << sig.str() << ")" << endl;
 }
 
 void CardiacElectromechanic::configure_fibers()
@@ -362,6 +460,23 @@ void CardiacElectromechanic::solve()
 
     // 2. Circulacao + mecanica
     circulation->advance(step);
+
+    // Pseudo-ECG (so com -ecg): Vm do fim deste passo, na geometria deformada
+    // pela mecanica deste mesmo passo
+    if (ephy.has_ecg())
+    {
+      // Secao propria no resumo de tempos. Fica DENTRO de "solve", entao o
+      // "% of total" da tabela (que soma todas as secoes) nao e o percentual
+      // do solve: use tempo(pseudo-ECG) / tempo(solve).
+      timer.enter("pseudo-ECG");
+      ephy.get_cells().get_var(cell.vm_var, vm_node);
+      // Apesar do nome, get_displacements() devolve as coordenadas ATUAIS
+      // (o membro x da mecanica); o deslocamento gravado na saida e x - x0
+      elas.get_displacements(x_ecg);
+      ephy.set_current_coordinates(x_ecg);
+      ephy.compute_pseudo_ecg(vm_node, t_ms);
+      timer.leave("pseudo-ECG");
+    }
 
     // 3. Saida
     if (i % out_every == 0 && frame < n_frames - 1)

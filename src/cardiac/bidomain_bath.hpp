@@ -106,8 +106,7 @@ protected:
   petsc::Vector vm0, vm1;
   petsc::Vector ve, b0, b1, be, aux_vec;
 
-  //! Finite element H1 space 
-  H1FESpace fespace;
+  //! Finite element H1 space: fespace, herdado de CardiacProblem
 
   // Methods -------------------------------------------------------------------
 

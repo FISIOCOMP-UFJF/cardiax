@@ -40,6 +40,204 @@ void CardiacProblem::set_parameters(const toml::table & cfg)
   set_double("sigma_n", "physical.sigma_n");
 }
 
+// ======================================================================
+//  Pseudo-ECG
+// ======================================================================
+
+void CardiacProblem::calc_cond_tensor(int e, int ndim, arma::mat & sigma)
+{
+  sigma = cond.at(e, ndim, get_fiber(e), get_trans(e), get_normal(e));
+}
+
+void CardiacProblem::read_ecg_toml(const toml::table & cfg)
+{
+  // [ecg]
+  //   sigma_b   = 20.0
+  //   leads = [ { x = ..., y = ..., z = ... [, name = "..."] }, ... ]   (mesh units, outside tissue)
+  double sigma_b = 20.0;
+  sigma_b = cfg.at_path("ecg.sigma_b").value_or(sigma_b);
+  parameters.add("sigma_b", sigma_b);
+
+  std::vector<arma::vec3>  electrodes;
+  std::vector<std::string> names;
+
+  if (auto leads = cfg.at_path("ecg.leads").as_array())
+  {
+    for (size_t k = 0; k < leads->size(); k++)
+    {
+      const auto * lead = (*leads)[k].as_table();
+      if (!lead)
+        throw std::runtime_error("[ecg] leads[" + std::to_string(k) +
+                                 "] must be { x = ..., y = ..., z = ... }");
+
+      auto x = (*lead)["x"].value<double>();
+      auto y = (*lead)["y"].value<double>();
+      auto z = (*lead)["z"].value<double>();
+      if (!x || !y || !z)
+        throw std::runtime_error("[ecg] leads[" + std::to_string(k) +
+                                 "] is missing x, y or z");
+
+      electrodes.push_back(arma::vec3({ *x, *y, *z }));
+      names.push_back((*lead)["name"].value_or("elec" + std::to_string(k)));
+    }
+  }
+
+  if (!electrodes.empty())
+  {
+    cout << "Pseudo-ECG from TOML [ecg]" << endl;
+    set_ecg(electrodes, names, sigma_b, "output_ecg.dat");
+  }
+}
+
+void CardiacProblem::set_ecg(const std::vector<arma::vec3> & electrodes,
+                             const std::vector<std::string> & names,
+                             double sigma_b, const std::string & filename,
+                             bool append, bool header)
+{
+  if (electrodes.empty())
+    return;
+  if (!(sigma_b > 0.0))
+    throw std::runtime_error("[ecg] sigma_b must be > 0");
+  if (!names.empty() && names.size() != electrodes.size())
+    throw std::runtime_error("[ecg] number of names differs from number of electrodes");
+
+  ecg_electrodes = electrodes;
+  ecg_sigma_b    = sigma_b;
+  ecg_names.clear();
+  for (size_t p = 0; p < electrodes.size(); p++)
+    ecg_names.push_back(names.empty() ? "elec" + std::to_string(p) : names[p]);
+
+  cout << "Pseudo-ECG: " << ecg_electrodes.size() << " lead(s), sigma_b = "
+       << ecg_sigma_b << " -> " << filename << endl;
+  for (size_t p = 0; p < ecg_electrodes.size(); p++)
+    cout << "  " << ecg_names[p] << " = ("
+         << ecg_electrodes[p](0) << ", "
+         << ecg_electrodes[p](1) << ", "
+         << ecg_electrodes[p](2) << ")" << endl;
+
+  if (ecg_file.is_open())
+    ecg_file.close();
+  ecg_file.open(filename.c_str(), append ? std::ios::app : std::ios::out);
+  if (!ecg_file.is_open())
+    throw std::runtime_error("[ecg] cannot open " + filename);
+
+  if (header && !append)
+  {
+    ecg_file << "# t";
+    for (size_t p = 0; p < ecg_names.size(); p++)
+      ecg_file << " " << ecg_names[p];
+    ecg_file << "\n";
+  }
+}
+
+void CardiacProblem::compute_pseudo_ecg(const arma::vec & vm, double time)
+{
+  // Nothing to do if no electrodes were configured.
+  if(ecg_electrodes.empty())
+    return;
+
+  const int nelec = ecg_electrodes.size();
+  std::vector<double> phi(nelec, 0.0);
+
+  ecg_integrate(vm, phi);
+
+  // Write one row: time  phi_1  phi_2 ... phi_nelec
+  if(ecg_file.is_open())
+  {
+    ecg_file << time;
+    for(int p = 0; p < nelec; p++)
+      ecg_file << " " << phi[p];
+    ecg_file << "\n";
+    ecg_file.flush();
+  }
+}
+
+void CardiacProblem::ecg_integrate(const arma::vec & vm, std::vector<double> & phi)
+{
+  const int nelec = ecg_electrodes.size();
+
+  // phi(x') = -1/(4*pi*sigma_b) * sum  (sigma*grad Vm) . (x - x') / |x - x'|^3 * detJxW
+  const double coef = -1.0 / (4.0 * M_PI * ecg_sigma_b);
+
+  FiniteElement & fe = fespace.createFE(0);
+  const int ndim = fe.get_ndim();
+  const int ndof = fe.ndofs();
+
+  arma::mat dshape;
+  arma::mat gradn(ndof, ndim);
+  arma::mat jacinv(ndim, ndim);
+  arma::mat sigma(ndim, ndim);
+  arma::vec shape;
+  std::vector<int> dnums;
+
+  // Local nodal Vm values for the current element.
+  arma::vec vm_loc(ndof);
+
+  for(int e = 0; e < mesh->get_n_elements(); e++)
+  {
+    // Conductivity tensor for this element (same as used in the stiffness matrix).
+    calc_cond_tensor(e, ndim, sigma);
+
+    // Gather nodal Vm for this element.
+    fespace.get_element_dofs(e, dnums);
+    for(int a = 0; a < ndof; a++)
+      vm_loc(a) = vm(dnums[a]);
+
+    Quadrature * qd = Quadrature::create(fe.order(), fe.type());
+    Mapping em = fe.get_mapping(e);
+
+    for(int q = 0; q < qd->get_num_ipoints(); q++)
+    {
+      const arma::vec & qpoint = qd->get_point(q);
+
+      fe.calc_shape(qpoint, shape);
+      fe.calc_deriv_shape(qpoint, dshape);
+      em.calc_jacobian(dshape);
+
+      const double detJxW = qd->get_weight(q) * em.get_det_jacobian();
+      jacinv = em.get_inv_jacobian();
+
+      // Physical gradient of the shape functions.
+      gradn = dshape * jacinv;               // (ndof x ndim)
+
+      // grad(Vm) at this quadrature point: sum_a Vm_a * gradN_a
+      arma::vec gradVm = gradn.t() * vm_loc; // (ndim)
+
+      // Apply conductivity: sigma * grad(Vm)
+      arma::vec sgradVm = sigma * gradVm;    // (ndim)
+
+      // Physical coordinates of this quadrature point: x_q = sum_a N_a * X_a
+      arma::vec3 xq; xq.zeros();
+      for(int a = 0; a < ndof; a++)
+      {
+        arma::vec3 Xa = mesh->get_point(dnums[a]); // node coordinates
+        for(int d = 0; d < ndim; d++)
+          xq(d) += shape(a) * Xa(d);
+      }
+
+      // Accumulate contribution to each electrode.
+      for(int p = 0; p < nelec; p++)
+      {
+        arma::vec3 r = xq - ecg_electrodes[p];   // x_q - x'
+        double dist = arma::norm(r, 2);
+        if(dist < 1.0e-12) continue;             // skip singularity
+        double inv_r3 = 1.0 / (dist * dist * dist);
+
+        // sigma*grad(Vm) . r / |r|^3
+        double dotp = 0.0;
+        for(int d = 0; d < ndim; d++)
+          dotp += sgradVm(d) * r(d);
+
+        phi[p] += coef * dotp * inv_r3 * detJxW;
+      }
+    }
+
+    delete qd;
+  }
+
+  delete & fe;
+}
+
 void CardiacProblem::setup(std::string & b, std::string & c, std::string & m,
                            double dt, double T, double pr, double pa)
 {

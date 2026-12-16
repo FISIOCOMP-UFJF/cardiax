@@ -25,8 +25,6 @@ Monodomain::Monodomain() : CardiacProblem()
 
 Monodomain::~Monodomain()
 {
-  if(ecg_file.is_open())
-    ecg_file.close();
   delete cells;
   delete cellmodel;
 }
@@ -68,55 +66,8 @@ void Monodomain::set_parameters(const toml::table & cfg)
     cout << "Tissue stimuli: none in TOML [stimuli.tissue], using " << stimuli_filename << endl;
 
 
-  //
-  // pseudo-ECG setup
-  //
-  // [ecg]
-  //   calc_rate = 1
-  //   sigma_b   = 20.0
-  //   leads = [ { x = ..., y = ..., z = ... [, name = "..."] }, ... ]   (um, outside tissue)
-  // int    ecg_calc_rate = 1;
-  // ecg_calc_rate = cfg.at_path("ecg.calc_rate").value_or(ecg_calc_rate);
-  // parameters.add("ecg_calc_rate", 1);
-  
-  double sigma_b = 20.0;
-  sigma_b = cfg.at_path("ecg.sigma_b").value_or(sigma_b);
-  parameters.add("sigma_b", sigma_b);
-
-  ecg_electrodes.clear();
-  std::vector<std::string> ecg_names;
-
-  if (auto leads = cfg.at_path("ecg.leads").as_array())
-  {
-    for (size_t k = 0; k < leads->size(); k++)
-    {
-      const auto * lead = (*leads)[k].as_table();
-      if (!lead)
-        throw std::runtime_error("[ecg] leads[" + std::to_string(k) +
-                                 "] must be { x = ..., y = ..., z = ... }");
-
-      auto x = (*lead)["x"].value<double>();
-      auto y = (*lead)["y"].value<double>();
-      auto z = (*lead)["z"].value<double>();
-      if (!x || !y || !z)
-        throw std::runtime_error("[ecg] leads[" + std::to_string(k) +
-                                 "] is missing x, y or z");
-
-      ecg_electrodes.push_back(arma::vec3({ *x, *y, *z }));
-      ecg_names.push_back((*lead)["name"].value_or("elec" + std::to_string(k)));
-    }
-  }
-  if(!ecg_electrodes.empty())
-  {
-    cout << "Pseudo-ECG from TOML [ecg]: " << ecg_electrodes.size() << " lead(s)" << endl;
-    for (size_t p = 0; p < ecg_electrodes.size(); p++)
-      cout << "  " << ecg_names[p] << " = ("
-           << ecg_electrodes[p](0) << ", "
-           << ecg_electrodes[p](1) << ", "
-           << ecg_electrodes[p](2) << ")" << endl;
-
-    ecg_file.open("output_ecg.dat");
-  }
+  // pseudo-ECG: [ecg] block (sigma_b, leads) -> output_ecg.dat
+  read_ecg_toml(cfg);
 
   //
   // fibrosis
@@ -324,115 +275,6 @@ void Monodomain::calc_elmat_mass(const int eindex,
   }
 
   delete qd;
-}
-
-void Monodomain::compute_pseudo_ecg()
-{
-  // Nothing to do if no electrodes were configured.
-  if(ecg_electrodes.empty())
-    return;
-
-  const int nelec = ecg_electrodes.size();
-  std::vector<double> phi(nelec, 0.0);
-
-  // const double inv4pi = 1.0 / (4.0 * M_PI);
-  // Bulk (torso) conductivity, isotropic scalar
-  
-  const double sigma_b = parameters["sigma_b"];
-  if(sigma_b <= 0.0)
-    throw std::runtime_error("[ecg] sigma_b must be > 0");
-
-  // phi(x') = -1/(4*pi*sigma_b) * sum  (sigma*grad Vm) . (x - x') / |x - x'|^3 * detJxW
-  const double coef = -1.0 / (4.0 * M_PI * sigma_b);
-
-  FiniteElement & fe = fespace.createFE(0);
-  const int ndim = fe.get_ndim();
-  const int ndof = fe.ndofs();
-
-  arma::mat dshape;
-  arma::mat gradn(ndof, ndim);
-  arma::mat jacinv(ndim, ndim);
-  arma::mat sigma(ndim, ndim);
-  arma::vec shape;
-  std::vector<int> dnums;
-
-  // Local nodal Vm values for the current element.
-  arma::vec vm_loc(ndof);
-
-  for(int e = 0; e < mesh->get_n_elements(); e++)
-  {
-    // Conductivity tensor for this element (same as used in the stiffness matrix).
-    calc_cond_tensor(e, ndim, sigma);
-
-    // Gather nodal Vm for this element.
-    fespace.get_element_dofs(e, dnums);
-    for(int a = 0; a < ndof; a++)
-      vm_loc(a) = vm(dnums[a]);
-
-    Quadrature * qd = Quadrature::create(fe.order(), fe.type());
-    Mapping em = fe.get_mapping(e);
-
-    for(int q = 0; q < qd->get_num_ipoints(); q++)
-    {
-      const arma::vec & qpoint = qd->get_point(q);
-
-      fe.calc_shape(qpoint, shape);
-      fe.calc_deriv_shape(qpoint, dshape);
-      em.calc_jacobian(dshape);
-
-      const double detJxW = qd->get_weight(q) * em.get_det_jacobian();
-      jacinv = em.get_inv_jacobian();
-
-      // Physical gradient of the shape functions.
-      gradn = dshape * jacinv;               // (ndof x ndim)
-
-      // grad(Vm) at this quadrature point: sum_a Vm_a * gradN_a
-      arma::vec gradVm = gradn.t() * vm_loc; // (ndim)
-
-      // Apply conductivity: sigma * grad(Vm)
-      arma::vec sgradVm = sigma * gradVm;    // (ndim)
-
-      // Physical coordinates of this quadrature point: x_q = sum_a N_a * X_a
-      arma::vec3 xq; xq.zeros();
-      for(int a = 0; a < ndof; a++)
-      {
-        arma::vec3 Xa = mesh->get_point(dnums[a]); // node coordinates
-        for(int d = 0; d < ndim; d++)
-          xq(d) += shape(a) * Xa(d);
-      }
-
-      // Accumulate contribution to each electrode.
-      for(int p = 0; p < nelec; p++)
-      {
-        arma::vec3 r = xq - ecg_electrodes[p];   // x_q - x'
-        double dist = arma::norm(r, 2);
-        if(dist < 1.0e-12) continue;             // skip singularity
-        double inv_r3 = 1.0 / (dist * dist * dist);
-
-        // sigma*grad(Vm) . r / |r|^3
-        double dotp = 0.0;
-        for(int d = 0; d < ndim; d++)
-          dotp += sgradVm(d) * r(d);
-
-        // phi[p] += -inv4pi * dotp * inv_r3 * detJxW;
-        phi[p] += coef * dotp * inv_r3 * detJxW;
-      }
-    }
-
-    delete qd;
-  }
-
-  delete & fe;
-
-  // Write one row: time  phi_1  phi_2 ... phi_nelec
-  if(ecg_file.is_open())
-  {
-    ecg_file << tip.time();
-    for(int p = 0; p < nelec; p++)
-      ecg_file << " " << phi[p];
-    ecg_file << "\n";
-    ecg_file.flush();
-  }
 }
 
 void Monodomain::init(bool is_restart) 
@@ -665,7 +507,7 @@ void Monodomain::solve()
 
     // pseudo-ecg computation
     if(tip.time2print())
-      compute_pseudo_ecg();
+      compute_pseudo_ecg(vm, tip.time());
 
     if(tip.it() % checkpoint_rate == 0 && checkpoint_rate > 0)
     {

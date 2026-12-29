@@ -83,6 +83,8 @@ void Bidomain::set_parameters(const toml::table & cfg)
     celltypes_filename = node.value_or(std::string());
   }
 
+  output_filename = cfg["output"]["filename"].value_or(std::string());
+
   // Transmembrane stimuli, same block as in the monodomain
   stimuli.read_toml(cfg, "stimuli.tissue");
 
@@ -353,7 +355,10 @@ void Bidomain::init()
   const std::size_t pos = mesh_filename.rfind(".xml");
   if (pos == std::string::npos)
     throw std::runtime_error("the mesh must be a .xml file: " + mesh_filename);
-  const std::string output = mesh_filename.substr(0, pos) + "_output";
+  
+  const std::string output = output_filename.empty()
+      ? mesh_filename.substr(0, pos) + "_output" : output_filename;
+  
   mesh->read_xml(mesh_filename);
 
   // renumber DoFs if necessary

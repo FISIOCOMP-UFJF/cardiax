@@ -102,6 +102,9 @@ protected:
   //! Cell types file, from [cell_model] celltypes; empty = all cells alike
   std::string celltypes_filename;
 
+  //! Output name, from [output] filename; empty = <mesh>_output
+  std::string output_filename;
+
   //! TODO: document 
   std::unordered_set<uint> tissueset, bathset;
 

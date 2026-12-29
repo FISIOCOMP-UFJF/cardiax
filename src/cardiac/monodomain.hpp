@@ -67,6 +67,9 @@ protected:
 
   bool cond_from_toml    = false; 
 
+  //! Cell types file, from [cell_model] celltypes; empty = all cells alike
+  std::string celltypes_filename;
+
   //! Nodes to apply stimulus
   std::set<uint> stim_nodes;
 

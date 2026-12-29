@@ -134,7 +134,14 @@ int main(int argc, const char *argv[])
       monodomain.set_parameters(cfg);
       monodomain.init(restfilename != "");
 
-      if(!file_exists(typefile))
+      // if(!file_exists(typefile))
+      //   cout << "Cells: all cells are of the same type\n";
+      // else
+      //   monodomain.setup_types(typefile);
+      
+      if(cfg.at_path("cell_model.celltypes"))
+        cout << "Cells: types from [cell_model] celltypes\n";
+      else if(!file_exists(typefile))
         cout << "Cells: all cells are of the same type\n";
       else
         monodomain.setup_types(typefile);

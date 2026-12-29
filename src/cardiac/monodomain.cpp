@@ -56,6 +56,13 @@ void Monodomain::set_parameters(const toml::table & cfg)
 
   cond_from_toml = true;
 
+  if (auto node = cfg.at_path("cell_model.celltypes"))
+  {
+    if (!node.is_string())
+      throw std::runtime_error("[cell_model] celltypes must be a file name");
+    celltypes_filename = node.value_or(std::string());
+  }
+
   // Stimuli
   // stimuli: [stim_key] with regions = [ {start, duration, value, min, max}, ... ]
   stimuli_from_toml = stimuli.read_toml(cfg, "stimuli.tissue") > 0;
@@ -368,6 +375,8 @@ void Monodomain::init(bool is_restart)
       writer->add_field("fibrotic",    FieldLoc::Cell, FieldKind::Static, 1);
       writer->add_field("sigma_scale", FieldLoc::Cell, FieldKind::Static, 3);
     }
+    if (!celltypes_filename.empty())
+      writer->add_field("celltype", FieldLoc::Point, FieldKind::Static);
     writer->open(output, nsteps, timestep, false, is_restart);
     writer->write_static_field(direction_field(0).data(), "fiber");
 
@@ -395,6 +404,17 @@ void Monodomain::init(bool is_restart)
   // cells = new Cells(ndofs,cellmodel);
   cells = new Cells(ndofs, cell_name, odesolver, timestep, totaltime, 1.0);
   cellmodel = &cells->get_model(); 
+
+  if (!celltypes_filename.empty())
+  {
+    setup_types(celltypes_filename);
+
+    if (write_output && !is_restart)
+    {
+      const arma::vec ct = arma::conv_to<arma::vec>::from(cells->get_cell_types());
+      writer->write_static_field(ct.memptr(), "celltype");
+    }
+  }
 
   set_solver_time_unit_ms(1); // ms
 

@@ -51,8 +51,8 @@ public:
   //! Solve the problem in time
   virtual void solve();
   
-  //! Reconfigure cell types for bidomain problem where dofs are different
-  void setup_types(std::string & f);
+  //! Read the TOML configuration (same blocks as the monodomain)
+  void set_parameters(const toml::table & cfg) override;
   
   //! TODO: document 
   std::map<uint,uint> bidomap;
@@ -89,6 +89,15 @@ protected:
   //! Bidomain intra-/extra-cellular conductivities (mS/cm)
   double sigma_il, sigma_it, sigma_in;
   double sigma_el, sigma_et, sigma_en;
+
+  //! Extracellular conductivity; the intracellular one is CardiacProblem::cond
+  ConductivityModel cond_e;
+
+  //! Cell types file, from [cell_model] celltypes; empty = all cells alike
+  std::string celltypes_filename;
+
+  //! Output name, from [output] filename; empty = <mesh>_output
+  std::string output_filename;
 
   //! TODO: document 
   std::unordered_set<uint> tissueset, bathset;

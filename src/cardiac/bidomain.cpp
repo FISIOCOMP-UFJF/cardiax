@@ -45,6 +45,53 @@ Bidomain::~Bidomain()
   delete cellmodel;
 }
 
+void Bidomain::set_parameters(const toml::table & cfg)
+{
+  // surface_to_volume, theta, rel_tol and maxnz, as in the monodomain
+  CardiacProblem::set_parameters(cfg);
+
+  // Conductivities (mS/um): sigma_i* intracellular, sigma_e* extracellular.
+  // A missing value is an error, so that no run mixes in the defaults.
+  const PropertyType type = ConductivityModel::from_string(
+      cfg["physical"]["conductivity_type"].value_or("isotropic"));
+
+  auto sigma = [&](const std::string & key, bool needed) {
+    auto v = cfg["physical"][key].value<double>();
+    if (!v && needed)
+      throw std::runtime_error("[physical] " + key + " is missing");
+    return v.value_or(0.0);
+  };
+  const bool need_s = (type != ISOTROPIC);
+  const bool need_n = (type == ORTHOTROPIC);
+
+  sigma_il = sigma("sigma_if", true);
+  sigma_it = sigma("sigma_is", need_s);
+  sigma_in = sigma("sigma_in", need_n);
+  sigma_el = sigma("sigma_ef", true);
+  sigma_et = sigma("sigma_es", need_s);
+  sigma_en = sigma("sigma_en", need_n);
+
+  cond.set_type(type);
+  cond.set_default({ sigma_il, sigma_it, sigma_in });
+  cond_e.set_type(type);
+  cond_e.set_default({ sigma_el, sigma_et, sigma_en });
+
+  if (auto node = cfg.at_path("cell_model.celltypes"))
+  {
+    if (!node.is_string())
+      throw std::runtime_error("[cell_model] celltypes must be a file name");
+    celltypes_filename = node.value_or(std::string());
+  }
+
+  output_filename = cfg["output"]["filename"].value_or(std::string());
+
+  // Transmembrane stimuli, same block as in the monodomain
+  stimuli.read_toml(cfg, "stimuli.tissue");
+
+  // pseudo-ECG: [ecg] block; uses cond, the intracellular tensor
+  read_ecg_toml(cfg);
+}
+
 void Bidomain::assemble_matrices()
 {
   const int n  = mesh->get_nen();
@@ -137,56 +184,15 @@ void Bidomain::assemble_matrices()
   delete &fe;
 }
 
-void Bidomain::calc_cond_tensors(const int index, const int ndim, 
-				 arma::mat & sigma_i, arma::mat & sigma_e)
+void Bidomain::calc_cond_tensors(const int index, const int ndim,
+                                 arma::mat & sigma_i, arma::mat & sigma_e)
 {
-  const arma::mat I = arma::eye(3,3);
-  arma::mat tmpi, tmpe;
-  arma::vec3 l, t, n;
+  const arma::vec3 f = get_fiber(index);
+  const arma::vec3 t = get_trans(index);
+  const arma::vec3 n = get_normal(index);
 
-  Element e = mesh->get_element(index);
-  l = e.get_fiber();
-  t = e.get_trans();
-  n = e.get_normal();
-
-  // TODO: treat isotropic case ?  
-
-  if (t[0]<0 && t[1]<0 && t[2]<0 && n[0]<0 && n[1]<0 && n[2]<0)
-  {
-    // tranversely isotropic case
-    arma::vec3 al = l;
-
-    tmpi = sigma_it * I + (sigma_il-sigma_it) * (al * al.t() );
-    tmpe = sigma_et * I + (sigma_el-sigma_it) * (al * al.t() );
-
-    for(int i=0; i<ndim; i++)
-      for(int j=0; j<ndim; j++)
-      {
-        sigma_i(i,j) = tmpi(i,j);
-        sigma_e(i,j) = tmpe(i,j);
-      }
-  }
-  else
-  {
-    // orthotropic case
-    for(int k=0; k<ndim; k++)
-      for(int i=0; i<ndim; i++)
-      {
-        sigma_i(k,i) = l[k]*sigma_il*l[i] + t[k]*sigma_it*t[i] + n[k]*sigma_in*n[i];
-        sigma_e(k,i) = l[k]*sigma_el*l[i] + t[k]*sigma_et*t[i] + n[k]*sigma_en*n[i];
-      }
-  }
-
-#ifdef USE_ISOTROPIC
-  sigma_i.zeros();
-  for(int i=0; i<ndim; i++)
-    sigma_i(i,i) = 0.0003;
-
-  sigma_e.zeros();
-  for(int i=0; i<ndim; i++)
-    sigma_e(i,i) = 0.0002;
-#endif
-
+  sigma_i = cond.at(index, ndim, f, t, n);     // intracellular
+  sigma_e = cond_e.at(index, ndim, f, t, n);   // extracellular
 }
 
 void Bidomain::calc_elmat_bath(const int iel, const FiniteElement & fe,
@@ -307,24 +313,14 @@ void Bidomain::init()
   
   tip = TimeParameters(timestep, totaltime, printrate);
 
-  std::string output = mesh_filename + "_output";
-  std::string extension = file_extension(mesh_filename);
-
-  if(extension == "xml")
-  {
-    mesh->read_xml(mesh_filename);
-    stimuli.read_xml(stimuli_filename);
-    std::size_t pos = mesh_filename.find(".xml");
-    std::string mesh_name = mesh_filename.substr(0,pos);
-    output = mesh_name + "_output";
-  }
-  else
-  {
-    mesh->read(mesh_filename);
-    stimuli.read(stimuli_filename);
-  }
-
-  // TODO: need to check what to do with the stim_values here
+  const std::size_t pos = mesh_filename.rfind(".xml");
+  if (pos == std::string::npos)
+    throw std::runtime_error("the mesh must be a .xml file: " + mesh_filename);
+  
+  //const std::string output = mesh_filename.substr(0, pos) + "_output";
+  const std::string output = output_filename.empty()
+      ? mesh_filename.substr(0, pos) + "_output" : output_filename;
+  mesh->read_xml(mesh_filename);
 
   // renumber DoFs if necessary
   setup_nodes();
@@ -332,10 +328,6 @@ void Bidomain::init()
   fespace.set_mesh(mesh);
   ndof = mesh->get_n_points();
 
-
-  // setup parameters
-  if(extension == "xml")
-    parameters.parse_xml(mesh_filename, "electrophysiology");
   cout << parameters.str();
 
   // setup data writer
@@ -344,6 +336,8 @@ void Bidomain::init()
   writer->add_field("vm", FieldLoc::Point, FieldKind::Transient);
   writer->add_field("ve", FieldLoc::Point, FieldKind::Transient);
   writer->add_field("fiber", FieldLoc::Cell, FieldKind::Static, 3);
+  if (!celltypes_filename.empty())
+    writer->add_field("celltype", FieldLoc::Point, FieldKind::Static);
   writer->open(output, nframes, tip.pr() * timestep);
   writer->write_static_field(direction_field(0).data(), "fiber");
 
@@ -352,6 +346,13 @@ void Bidomain::init()
   cellmodel = &cells->get_model();
   neq = cells->get_ode_size();
   set_solver_time_unit_ms(1.0);   // this solver runs in ms
+
+  if (!celltypes_filename.empty())
+  {
+    setup_types(celltypes_filename);
+    const arma::vec ct = arma::conv_to<arma::vec>::from(cells->get_cell_types());
+    writer->write_static_field(ct.memptr(), "celltype");
+  }
 
   tmp_vm.resize(ndof_tissue);
   tmp_ve.resize(ndof);
@@ -368,40 +369,6 @@ void Bidomain::initial_conditions()
   cells->get_var(0,vm1);
   cells->get_var(0,tmp_vm);
   tmp_ve.zeros();
-}
-
-void Bidomain::setup_types(std::string & f)
-{        
-  if( !file_exists(f) )
-    cout << "Bidomain cells: all cells are of the same type" << endl;
-  else
-  {
-    cout << "Bidomain cells: configuring cell types" << endl;
-   
-    int aux, idx, size;
-    int * vtypes;
-    ifstream in(f.c_str());
-    in >> size;
-    vtypes = new int[size];
-    for(int i=0; i<size; i++)
-    {
-      in >> aux;
-      idx = bidomap[i];
-      vtypes[idx] = aux;
-    }
-    cells->set_cell_types(size, vtypes);       
-    
-    // write in file 
-    ofstream out("bidomain_cell_types.typ");
-    out << size << endl;
-    for(int i=0; i<size; i++)
-    {
-      out << vtypes[i] << endl;
-    }
-    out.close();
-    
-    delete [] vtypes;
-  }
 }
 
 void Bidomain::setup_nodes()
@@ -455,6 +422,8 @@ void Bidomain::solve ()
     // write_data only writes at the output steps
     write_data(tmp_vm, "vm", &vm_step);
     write_data(tmp_ve, "ve", &ve_step);
+
+    if (tip.time2print()) compute_pseudo_ecg(tmp_vm, tip.time());
 
     if (tip.time2print()) cout << endl;
   }

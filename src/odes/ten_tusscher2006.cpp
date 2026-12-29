@@ -8,6 +8,8 @@ TenTusscher2006::TenTusscher2006() : CellModel(21)
 TenTusscher2006::TenTusscher2006() : CellModel(19)
 #endif
 {
+  type = MCELL;
+
   // naming
   const string vn[] = {"V", "Xr1", "Xr2", "Xs", "m", "h", "j", "d", "f",
                        "f2", "fCass", "s", "r", "Cai", "CaSR", "Cass",
@@ -133,9 +135,14 @@ void TenTusscher2006::equation(const double time, const double * statevars,
   const double Km_Nai = 87.5;
   const double K_NaCa = 1000.0;
   
-  const double g_to  = 0.294;
+  // const double g_to  = 0.294;
+  // const double g_Kr  = 0.153;
+  // const double g_Ks  = 0.098;
+
+  const double g_to  = (type == ENDO)  ? 0.073 : 0.294;
   const double g_Kr  = 0.153;
-  const double g_Ks  = 0.098;
+  const double g_Ks  = (type == MCELL) ? 0.098 : 0.392;
+
   const double g_CaL = 3.98e-05;
   const double g_Na  = 14.838;
   const double g_pK  = 0.0146;
@@ -249,9 +256,21 @@ void TenTusscher2006::equation(const double time, const double * statevars,
   double fCass_inf = (0.6 / (1.0 + pow(Ca_ss / 0.05, 2))) + 0.4;
   double tau_fCass = (80.0 / (1.0 + pow(Ca_ss / 0.05, 2))) + 2.0;
   
-  double s_inf = 1.0 / (1.0 + exp((V + 20.0) / 5.0));
-  double tau_s = (85.0 * exp((-pow(V + 45.0, 2)) / 320.0)) + (5.0 / (1.0 + exp((V - 20.0) / 5.0))) + 3.0;
+  //double s_inf = 1.0 / (1.0 + exp((V + 20.0) / 5.0));
+  //double tau_s = (85.0 * exp((-pow(V + 45.0, 2)) / 320.0)) + (5.0 / (1.0 + exp((V - 20.0) / 5.0))) + 3.0;
   
+  double s_inf, tau_s;
+  if (type == ENDO)
+  {
+    s_inf = 1.0 / (1.0 + exp((V + 28.0) / 5.0));
+    tau_s = (1000.0 * exp((-pow(V + 67.0, 2)) / 1000.0)) + 8.0;
+  }
+  else
+  {
+    s_inf = 1.0 / (1.0 + exp((V + 20.0) / 5.0));
+    tau_s = (85.0 * exp((-pow(V + 45.0, 2)) / 320.0)) + (5.0 / (1.0 + exp((V - 20.0) / 5.0))) + 3.0;
+  }
+
   double r_inf = 1.0 / (1.0 + exp((20.0 - V) / 6.0));
   double tau_r = (9.5 * exp((-pow(V + 40.0, 2)) / 1800.0)) + 0.8;
   

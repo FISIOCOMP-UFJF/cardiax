@@ -69,6 +69,9 @@ public:
   //! Create KSP and call set from options
   void init();
 
+  //! Options of this solver get a prefix: "ell_" -> -ell_ksp_type, -ell_pc_type
+  void set_options_prefix(const char * prefix);
+
   //! Check whether the KSP context is null
   bool is_null() const
   { return (_ksp == NULL); }

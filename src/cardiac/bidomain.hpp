@@ -77,14 +77,20 @@ protected:
   //! Number of elements in tissue region 
   uint num_tissue_elems;
 
-  //! Value for intracellular stimulus. 
-  double stimval;
+  //! Transmembrane stimulus at each node
+  arma::vec i_stim;
+
+  //! Extracellular current stimuli (uA/cm^3), from [stimuli] extracellular
+  Stimuli stimuli_e;
+
+  //! Extracellular current at each node, and the lumped mass matrix
+  arma::vec i_extra, mass;
+
+  //! Regions with ve = 0, from [bidomain] ground: pairs of opposite corners
+  std::vector< std::pair<arma::vec3, arma::vec3> > ground_boxes;
 
   //! Nodes where ve = 0; node 0 if none is given
   std::vector<int> ground_nodes;
-
-  //! Apply intracellular stimulus or not ? 
-  bool intra_apply;
 
   //! Bidomain intra-/extra-cellular conductivities (mS/cm)
   double sigma_il, sigma_it, sigma_in;
@@ -96,9 +102,6 @@ protected:
   //! Cell types file, from [cell_model] celltypes; empty = all cells alike
   std::string celltypes_filename;
 
-  //! Output name, from [output] filename; empty = <mesh>_output
-  std::string output_filename;
-
   //! TODO: document 
   std::unordered_set<uint> tissueset, bathset;
 
@@ -107,9 +110,6 @@ protected:
 
   //! Connectivity for Vm using renumbered DoFs 
   std::vector< std::vector<uint> > connec_vm;
-
-  //! Vector of index nodes to apply intracellular stimulus 
-  std::set<uint> si_nodes;
 
   //! Temporary vectors for manipulating data
   arma::vec tmp_vm, tmp_ve;
@@ -146,6 +146,9 @@ protected:
 
   //! Fix boundary values to solve singularity of the elliptic problem. 
   void fix_phie_values(std::vector<int> & nodes);
+
+  //! Find the nodes inside the ground regions
+  void setup_ground();
 
   //! Get the Bidomain numbering of DoFs 
   void get_dof_nums(int i, std::vector<int> & dnums);

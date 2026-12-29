@@ -71,6 +71,12 @@ public:
                       std::map<uint,uint> & tmap,
                       std::set<uint> & snodes, double * sval, bool * apply);
 
+  //! Add to v (one value per mesh node) every stimulus active at this time
+  void add_active(const double time, const Mesh &msh, arma::vec & v) const;
+
+  //! No stimulus at all?
+  bool empty() const { return svec.empty(); }
+
   //! Read data from .stim file
   void read(const std::string & filename);
 

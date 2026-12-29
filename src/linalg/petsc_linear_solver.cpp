@@ -143,6 +143,12 @@ void LinearSolver::init()
 }
 
 
+void LinearSolver::set_options_prefix(const char * prefix)
+{
+  ierr = KSPSetOptionsPrefix(_ksp, prefix);
+  CHKERRABORT(PETSC_COMM_WORLD,ierr);
+}
+
 void LinearSolver::converged_reason()
 {
   KSPConvergedReason kr;
@@ -210,7 +216,7 @@ void LinearSolver::set_solver_type(std::string & type)
 void LinearSolver::set_preconditioner(const char * type)
 {
   string pctype(type);
-  set_preconditioner(type);
+  set_preconditioner(pctype);
 }
 
 void LinearSolver::set_preconditioner(std::string & type)

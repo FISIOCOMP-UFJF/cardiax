@@ -153,6 +153,24 @@ void Stimuli::check_bidomain(const double time, const Mesh &msh,
   }
 }
 
+void Stimuli::add_active(const double time, const Mesh &msh, arma::vec & v) const
+{
+  const std::vector<arma::vec3> & pts = msh.get_points();
+
+  for (const Stimulus * s : svec)
+  {
+    if (time < s->start || time > s->start + s->duration) continue;
+
+    for (uint i = 0; i < pts.size(); i++)
+    {
+      const arma::vec3 & p = pts[i];
+      if (p(0) >= s->x0 && p(0) <= s->x1 && p(1) >= s->y0 && p(1) <= s->y1 &&
+          p(2) >= s->z0 && p(2) <= s->z1)
+        v(i) += s->value;
+    }
+  }
+}
+
 void Stimuli::read(const string & filename)
 {
 

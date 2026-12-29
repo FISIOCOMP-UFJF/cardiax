@@ -83,10 +83,37 @@ void Bidomain::set_parameters(const toml::table & cfg)
     celltypes_filename = node.value_or(std::string());
   }
 
-  output_filename = cfg["output"]["filename"].value_or(std::string());
-
   // Transmembrane stimuli, same block as in the monodomain
   stimuli.read_toml(cfg, "stimuli.tissue");
+
+  // Extracellular current, uA/cm^3: negative = cathode, positive = anode
+  stimuli_e.read_toml(cfg, "stimuli.extracellular");
+
+  // Ground (ve = 0): [bidomain] ground = [ { min = [x,y,z], max = [x,y,z] }, ... ]
+  if (auto node = cfg.at_path("bidomain.ground"))
+  {
+    const toml::array * boxes = node.as_array();
+    if (!boxes)
+      throw std::runtime_error("[bidomain] ground must be a list of { min, max }");
+
+    for (const toml::node & item : *boxes)
+    {
+      arma::vec3 lo, hi;
+      for (int d = 0; d < 3; d++)
+      {
+        const std::string k = "[" + std::to_string(d) + "]";
+        auto a = toml::node_view<const toml::node>(item).at_path("min" + k).value<double>();
+        auto c = toml::node_view<const toml::node>(item).at_path("max" + k).value<double>();
+        if (!a || !c)
+          throw std::runtime_error("[bidomain] ground: each region needs min = [x,y,z] and max = [x,y,z]");
+        lo(d) = std::min(*a, *c);
+        hi(d) = std::max(*a, *c);
+      }
+      ground_boxes.push_back({lo, hi});
+    }
+  }
+  if (!stimuli_e.empty() && ground_boxes.empty())
+    throw std::runtime_error("[stimuli] extracellular needs a [bidomain] ground to collect the current");
 
   // pseudo-ECG: [ecg] block; uses cond, the intracellular tensor
   read_ecg_toml(cfg);
@@ -118,6 +145,7 @@ void Bidomain::assemble_matrices()
   aux_vec.create(ndof_tissue);
   ve.create(ndof);
   be.create(ndof);
+  mass.zeros(ndof);
 
   arma::mat elmat_ki(n,n), elmat_kie(n,n), elmat_m(n,n), elmat_b(n,n);
   std::vector<int> dnums;
@@ -133,6 +161,9 @@ void Bidomain::assemble_matrices()
     
     //get_dof_nums(e,dnums);    
     for(uint i=0; i<dnums.size(); i++) dnums[i] = bidomap[(uint)dnums[i]];       
+
+    for(int i=0;i<n;i++)
+      mass(dnums[i]) += arma::accu(elmat_m.row(i));
 
     // tissue (see setup_nodes)
     if (num_bath_elems == 0)
@@ -173,13 +204,19 @@ void Bidomain::assemble_matrices()
   Aie.assemble();
 
   // ve is defined up to a constant: ve = 0 at the ground nodes
-  if (ground_nodes.empty()) ground_nodes.push_back(0);
   Aie.zero_rows_cols(ground_nodes.size(), ground_nodes.data(), 1.0);
 
   cout << " End of PETSc-FEM matrices assembly" << endl;
 
   par_solver.init();
+  par_solver.set_solver_type("cg");
+  par_solver.set_preconditioner("jacobi");
+
+  // The elliptic problem is the expensive one and has its own options (-ell_*)
   ell_solver.init();
+  ell_solver.set_options_prefix("ell_");
+  ell_solver.set_solver_type("cg");
+  ell_solver.set_preconditioner("icc");
 
   delete &fe;
 }
@@ -316,10 +353,7 @@ void Bidomain::init()
   const std::size_t pos = mesh_filename.rfind(".xml");
   if (pos == std::string::npos)
     throw std::runtime_error("the mesh must be a .xml file: " + mesh_filename);
-  
-  //const std::string output = mesh_filename.substr(0, pos) + "_output";
-  const std::string output = output_filename.empty()
-      ? mesh_filename.substr(0, pos) + "_output" : output_filename;
+  const std::string output = mesh_filename.substr(0, pos) + "_output";
   mesh->read_xml(mesh_filename);
 
   // renumber DoFs if necessary
@@ -327,6 +361,10 @@ void Bidomain::init()
 
   fespace.set_mesh(mesh);
   ndof = mesh->get_n_points();
+  i_stim.zeros(ndof_tissue);
+  i_extra.zeros(ndof);
+  setup_ground();
+
 
   cout << parameters.str();
 
@@ -389,6 +427,27 @@ void Bidomain::setup_nodes()
   cout << " Number of tissue elements       " << num_tissue_elems << endl;
 }
 
+void Bidomain::setup_ground()
+{
+  const std::vector<arma::vec3> & pts = mesh->get_points();
+
+  ground_nodes.clear();
+  for (uint i = 0; i < pts.size(); i++)
+    for (const auto & box : ground_boxes)
+      if (arma::all(pts[i] >= box.first) && arma::all(pts[i] <= box.second))
+      {
+        ground_nodes.push_back(i);
+        break;
+      }
+
+  if (!ground_boxes.empty() && ground_nodes.empty())
+    throw std::runtime_error("[bidomain] ground: no mesh node inside the given regions");
+
+  // Without a ground, node 0 only sets the reference of ve
+  if (ground_nodes.empty()) ground_nodes.push_back(0);
+  cout << " Number of ground nodes          " << ground_nodes.size() << endl;
+}
+
 void Bidomain::solve ()
 {
   cout << "\n Simulating\n\n" << flush;
@@ -433,15 +492,9 @@ void Bidomain::solve ()
 
 void Bidomain::solve_odes()
 {
-  //stimuli.check(tip.it(), tip.time(), neq, sv, mesh, bidomap);
-  stimuli.check_bidomain(tip.time(), *mesh, bidomap, si_nodes,
-                         &stimval, &intra_apply);
-
-  if (intra_apply)
-    cells->advance(tip.time(), timestep, stimval, si_nodes);
-  else
-    cells->advance(tip.time(), timestep);
-  si_nodes.clear();
+  i_stim.zeros();
+  stimuli.add_active(tip.time(), *mesh, i_stim);
+  cells->advance(tip.time(), timestep, i_stim);
 
   cells->get_var(0,vm0);
   vm0.assemble();
@@ -491,6 +544,17 @@ void Bidomain::solve_elliptic()
   be.set(0.0); // form be = [be_tmp 0]
   be.copy_values(ndof_tissue, aux_vec);
   be.scale(-1.0);
+
+  // extracellular current, from uA/cm^3 to uA/um^3
+  if (!stimuli_e.empty())
+  {
+    i_extra.zeros();
+    stimuli_e.add_active(tip.time(), *mesh, i_extra);
+    i_extra %= 1.0e-12 * mass;
+    for (uint n = 0; n < ndof; n++)
+      if (i_extra(n) != 0.0) be.add(n, i_extra(n));
+    be.assemble();
+  }
 
   for (int n : ground_nodes) be.set(n, 0.0);
   be.assemble();

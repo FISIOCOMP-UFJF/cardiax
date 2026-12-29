@@ -100,9 +100,9 @@ void Bidomain::assemble_matrices()
         for(int j=0;j<n;j++)
         {
           double aval = elmat_m(i,j) + theta * dtkappa * elmat_ki(i,j);
-          double mval = elmat_m(i,j) - theta * dtkappa * elmat_ki(i,j);                    
-          double kval = timestep * elmat_ki(i,j);          
-          
+          double mval = elmat_m(i,j) - (1.0 - theta) * dtkappa * elmat_ki(i,j);
+          double kval = elmat_ki(i,j);
+
           Ai.add(dnums[i], dnums[j], aval);
           Mi.add(dnums[i], dnums[j], mval);
           Ki.add(dnums[i], dnums[j], kval);
@@ -120,17 +120,14 @@ void Bidomain::assemble_matrices()
     }
   }
 
-  // FIX FIX FIX
-  const double p = 1.e+10;
-  if(ndof_bath != 0) 
-    Aie.add(ndof_bath-1,ndof_bath-1,p);
-  else
-    Aie.add(0,0,p);
-
   Mi.assemble();
   Ai.assemble();
   Ki.assemble();
   Aie.assemble();
+
+  // ve is defined up to a constant: ve = 0 at the ground nodes
+  if (ground_nodes.empty()) ground_nodes.push_back(0);
+  Aie.zero_rows_cols(ground_nodes.size(), ground_nodes.data(), 1.0);
 
   cout << " End of PETSc-FEM matrices assembly" << endl;
 
@@ -485,22 +482,17 @@ void Bidomain::solve_parabolic()
 {
   const double pcgtol = parameters["pcgtol"];
 
-  // Solve
-  // b0 = M * vm0 (sparse matrix vector multiplication)
-  // b = Ki * ve0
-  // A * vm1 = b (solve)
+  // (M + theta*c*Ki) vm1 = (M - (1-theta)*c*Ki) vm0 - c*Ki*ve,  c = dt/(chi*Cm)
+  const double um2_to_cm2  = 1.0e-8;
+  const double surf_to_vol = parameters["surface_to_volume"];
+  const double dtkappa = timestep / (surf_to_vol * um2_to_cm2);
 
   std::pair<PetscInt,PetscReal> ir;
 
-  // NO BATH
-  //Mi.mult(vm0, b0);
-  //Ki.mult(ve, b1);
-
-  // BATH
   Mi.mult(vm0, b0);
   aux_vec.copy_values(ndof_tissue,ve);
   Ki.mult(aux_vec, b1);
-
+  b1.scale(-dtkappa);
   b1.add_vec(b0);
 
   ir = par_solver.solve(Ai, vm1, b1,  pcgtol);
@@ -523,26 +515,17 @@ void Bidomain::solve_elliptic()
 {
   const double pcgtol = parameters["pcgtol"];
 
-  // Solve
-  // div((sigma_i + sigma_e) grad(Vm)) = - div(sigma_i grad(vm))
+  // div((sigma_i + sigma_e) grad(ve)) = - div(sigma_i grad(vm))
   std::pair<PetscInt,PetscReal> ir;
 
-  // NO BATH
-  //Ki.mult(vm1, be);
-  //be.scale(-1.0);
-
-  // BATH
   Ki.mult(vm1, aux_vec); // temp
   be.set(0.0); // form be = [be_tmp 0]
   be.copy_values(ndof_tissue, aux_vec);
   be.scale(-1.0);
 
-  // FIX FIX FIX 
-  if(ndof_bath != 0) 
-    be.set(ndof_bath-1, 0.0);
-  else
-    be.set(0, 0.0);
-    
+  for (int n : ground_nodes) be.set(n, 0.0);
+  be.assemble();
+
   ir = ell_solver.solve(Aie, ve, be, pcgtol);
 
   if (tip.time2print())

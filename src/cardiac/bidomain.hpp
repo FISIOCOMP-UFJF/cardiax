@@ -80,6 +80,9 @@ protected:
   //! Value for intracellular stimulus. 
   double stimval;
 
+  //! Nodes where ve = 0; node 0 if none is given
+  std::vector<int> ground_nodes;
+
   //! Apply intracellular stimulus or not ? 
   bool intra_apply;
 

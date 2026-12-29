@@ -1,5 +1,6 @@
 #include "cardiacproblem.hpp"
 #include "util/pugixml.hpp"
+#include <stdexcept>
 #include <vector>
 #include <cmath>
 
@@ -261,29 +262,62 @@ void CardiacProblem::setup(std::string & b, std::string & c, std::string & m,
   else if (theta == 0.5) cout << "Crank-Nicolson" << endl;
 }
 
-void CardiacProblem::setup_types(std::string & f)
-{
-  if( !file_exists(f) )
-    cout << "Cells: all cells are of the same type" << endl;
-  else
-  {
-    cout << "Cells: configuring cell types" << endl;
+// void CardiacProblem::setup_types(std::string & f)
+// {
+//   if( !file_exists(f) )
+//     cout << "Cells: all cells are of the same type" << endl;
+//   else
+//   {
+//     cout << "Cells: configuring cell types" << endl;
    
-    int aux, size;
-    int * vtypes;
-    ifstream in(f.c_str());
-    in >> size;
-    vtypes = new int[size];
+//     int aux, size;
+//     int * vtypes;
+//     ifstream in(f.c_str());
+//     in >> size;
+//     vtypes = new int[size];
 
-    for(int i=0; i<size; i++)
-    {
-      in >> aux;
-      vtypes[i] = aux;
-    }
+//     for(int i=0; i<size; i++)
+//     {
+//       in >> aux;
+//       vtypes[i] = aux;
+//     }
 
-    cells->set_cell_types(size, vtypes);   
-    delete [] vtypes;
+//     cells->set_cell_types(size, vtypes);   
+//     delete [] vtypes;
+//   }
+// }
+
+void CardiacProblem::setup_types(const std::string & f)
+{
+  // 0 = EPI, 1 = MCELL, 2 = ENDO, 3 = APEX, 4 = BASE
+  ifstream in(f.c_str());
+  if (!in)
+    throw std::runtime_error("cell types: cannot open '" + f + "'");
+
+  const int npts = mesh->get_n_points();
+  int size = 0;
+  if (!(in >> size) || size != npts)
+    throw std::runtime_error("cell types: '" + f + "' must start with the number of mesh nodes (" +
+                             std::to_string(npts) + "), found " + std::to_string(size));
+
+  std::vector<int> vtypes(size);
+  int count[BASE + 1] = {0};
+  for (int i = 0; i < size; i++)
+  {
+    if (!(in >> vtypes[i]))
+      throw std::runtime_error("cell types: '" + f + "' has only " + std::to_string(i) +
+                               " valid tags, expected " + std::to_string(size));
+    if (vtypes[i] < EPI || vtypes[i] > BASE)
+      throw std::runtime_error("cell types: invalid tag " + std::to_string(vtypes[i]) +
+                               " at node " + std::to_string(i) + " in '" + f + "'");
+    count[vtypes[i]]++;
   }
+
+  cells->set_cell_types(size, vtypes.data());
+
+  cout << "Cells: types from " << f << ": " << count[EPI] << " epi, "
+       << count[MCELL] << " mid, " << count[ENDO] << " endo, "
+       << count[APEX] << " apex, " << count[BASE] << " base" << endl;
 }
 
 

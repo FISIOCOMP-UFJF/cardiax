@@ -186,7 +186,7 @@ public:
              double dt, double T, double pr, double pa);
 
   //! Configure the type of each cell
-  void setup_types(std::string & f);
+  void setup_types(const std::string & f);
 
   //! Need to update stiffness matrix?
   void update_matrix(bool r) { re_assembly_mats = r; }

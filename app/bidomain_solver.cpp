@@ -46,16 +46,6 @@ int main(int argc, const char *argv[])
   odesolver = CommandLineArgs::read("-m", "ExplicitEuler");
   typefile  = filename + ".typ"; 
   
-  // check and clean output directory
-  if ( fs::exists("output") ) 
-  {
-    fs::remove_all("output");
-    assert(!fs::exists("output"));
-  }
-  
-  fs::create_directory("output");
-  fs::create_directories("output/vm_text/");
-
   // start PETSc
   PetscMPIInt rank;
   PetscMPIInt size;

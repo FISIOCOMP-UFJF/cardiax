@@ -87,8 +87,8 @@ void Bidomain::assemble_matrices()
     //get_dof_nums(e,dnums);    
     for(uint i=0; i<dnums.size(); i++) dnums[i] = bidomap[(uint)dnums[i]];       
 
-    // tissue
-    if (mesh->get_element_index(e) != 0)
+    // tissue (see setup_nodes)
+    if (num_bath_elems == 0)
     {
       // assembly of elliptic problem matrix
       for(int i=0;i<n;i++)
@@ -336,35 +336,28 @@ void Bidomain::init()
   ndof = mesh->get_n_points();
 
 
-  // get fibers to write
-  std::vector<arma::vec3*> vec_fib;
-  for (int i = 0; i < mesh->get_n_elements(); i++)
-  {
-    //vec_fib.push_back( mesh->get_element(i).get_fiber() );
-  }
-
   // setup parameters
   if(extension == "xml")
     parameters.parse_xml(mesh_filename, "electrophysiology");
   cout << parameters.str();
 
   // setup data writer
-  int nsteps = tip.get_nsteps()/(printrate/timestep);
-  writer->open(output, nsteps, printrate, true);
-  writer->add_ve();
+  // frame 0 is the initial condition, so frame k is at t = k * dt_output
+  const int nframes = tip.get_nsteps() / tip.pr() + 1;
+  writer->add_field("vm", FieldLoc::Point, FieldKind::Transient);
+  writer->add_field("ve", FieldLoc::Point, FieldKind::Transient);
+  writer->add_field("fiber", FieldLoc::Cell, FieldKind::Static, 3);
+  writer->open(output, nframes, tip.pr() * timestep);
+  writer->write_static_field(direction_field(0).data(), "fiber");
 
-  // setup model and cells
-  cellmodel = CellModel::create(cell_name);
-  cellmodel->setup(odesolver, timestep, totaltime, 1.0);
-
-  cells = new Cells(ndof_tissue, cellmodel);
+  // setup model and cells (one copy of the model per OpenMP thread)
+  cells = new Cells(ndof_tissue, cell_name, odesolver, timestep, totaltime, 1.0);
+  cellmodel = &cells->get_model();
   neq = cells->get_ode_size();
+  set_solver_time_unit_ms(1.0);   // this solver runs in ms
 
   tmp_vm.resize(ndof_tissue);
   tmp_ve.resize(ndof);
-
-  // Allocate memory for state variables array
-  //sv = new double[ndof_tissue*neq];
 
   assemble_matrices();
 }
@@ -376,8 +369,8 @@ void Bidomain::initial_conditions()
   // initial conditions
   cells->init();
   cells->get_var(0,vm1);
-
-  //sv = cells->get_state_vars();
+  cells->get_var(0,tmp_vm);
+  tmp_ve.zeros();
 }
 
 void Bidomain::setup_types(std::string & f)
@@ -416,152 +409,20 @@ void Bidomain::setup_types(std::string & f)
 
 void Bidomain::setup_nodes()
 {
-  int index;
-  uint k;
-  std::vector<int> ptnum;
+  // Every element is tissue, whatever its marker: the mesh reader gives marker 0
+  // to elements without one. A bath will need its own list of markers.
+  num_tissue_elems = mesh->get_n_elements();
+  num_bath_elems   = 0;
+  ndof_tissue      = mesh->get_n_points();
+  ndof_bath        = 0;
 
-  // tissue
-  k = 0;
-  for(int i=0; i<mesh->get_n_elements(); i++)
-  {
-    index = mesh->get_element(i).get_index();
-    ptnum = mesh->get_element(i).get_pt_nums();
-    if (index != 0)
-    {
-      for(uint j=0; j<ptnum.size(); j++)
-        tissueset.insert(ptnum[j]);
-      k++;
-    }
-  }  
-  num_tissue_elems = k;
-
-  // bath
-  k = 0;
-  for(int i=0; i<mesh->get_n_elements(); i++)
-  {
-    index = mesh->get_element(i).get_index();
-    ptnum = mesh->get_element(i).get_pt_nums();
-    if (index == 0)
-    {
-      for(uint j=0; j<ptnum.size(); j++)
-        bathset.insert(ptnum[j]);
-      k++;
-    }
-  }
-  num_bath_elems = k;
-
-  // remove tissue nodes present at bathset
-  std::unordered_set<uint>::iterator b;
-  for(b=bathset.begin(); b!=bathset.end(); ++b)
-  {
-    if (tissueset.find(*b) != tissueset.end())
-      bathset.erase(bathset.find(*b));
-  }
-
-  // setup bidomain dofs
-  ndof_bath   = bathset.size();
-  ndof_tissue = tissueset.size();
-  
-  cout << " Bidomain without bath/torso" << endl;    
-  for(uint k=0; k<ndof_tissue; k++)
+  bidomap.clear();
+  for (uint k = 0; k < ndof_tissue; k++)
     bidomap[k] = k;
-  
-  /*
-  if (ndof_bath==0)
-  {
-    cout << " Bidomain without bath/torso" << endl;
-    
-    for(uint k=0; k<ndof_tissue; k++)
-      bidomap[k] = k;
-  }
-  else
-  {
-    // renumbering of dofs
-    cout << " Bidomain with bath/torso -> Renumber DoFs" << endl;
-    k=0;
-    for(b=tissueset.begin(); b!=tissueset.end(); ++b)
-    {
-      bidomap[*b] = k;
-      k++;
-    }
 
-    for(b=bathset.begin(); b!=bathset.end(); ++b)
-    {
-      bidomap[*b] = k;
-      k++;
-    }
-  }
-  */
-  
-  /*
-  // reserve memory in std::vectors
-  connec_vm.resize(num_tissue_elems);
-  connec.resize(num_tissue_elems + num_bath_elems);
-      
-  cout << "CONNEC    = " << num_tissue_elems + num_bath_elems << endl;
-  cout << "CONNEC_VM = " << num_tissue_elems << endl;
-
-  // now fill in tissue-bath connectivities
-  int l=0, lt=0;
-  for (int i=0; i<mesh->get_n_elements(); i++)
-  {
-    Element e = mesh->get_element(i);
-    std::vector<int> ptnums = e.get_pt_nums();
-    std::vector<uint> ptnums_tmp(ptnums.size());
-    std::vector<uint> ptnums_tmp_vm(ptnums.size());
-    
-    // tissue
-    if (e.get_index() != 0)
-    {
-      connec[l].reserve(ptnums.size());
-      connec_vm[lt].reserve(ptnums.size());
-      for(uint j=0; j<ptnums.size(); j++)
-      {
-        uint glob = ptnums[j];
-        ptnums_tmp[j] = glob;
-        ptnums_tmp_vm[j] = bidomap[glob];
-      }
-      connec.push_back( ptnums_tmp );
-      connec_vm.push_back( ptnums_tmp_vm );
-      l++;
-      lt++;
-    }    
-  }
-
-  for (int i=0; i<mesh->get_n_elements(); i++)
-  {
-    Element e = mesh->get_element(i);
-    std::vector<int> ptnums = e.get_pt_nums();
-    std::vector<uint> ptnums_tmp(ptnums.size());
-
-    // bath
-    if (e.get_index() == 0)
-    {
-        cout << "fazendo conectividade para bido CONNEC" << endl;
-        
-      connec[l].reserve(ptnums.size());
-      for(uint j=0; j<ptnums.size(); j++)
-      {
-        uint glob = ptnums[j];
-        ptnums_tmp[j] = glob;
-      }
-      connec.push_back( ptnums_tmp );
-      l++;
-    }
-  }
-  */
-
-  cout << endl;
-  cout << " Number of vm (tissue) dofs      " << ndof_tissue << endl;
-  cout << " Number of ve (tissue+bath) dofs " << ndof_bath << endl;
-  cout << " Bidomain dofs map size          " << bidomap.size() << endl;
-  cout << " Bathset size                    " << bathset.size() << endl;
-  cout << " Tissueset size                  " << tissueset.size() << endl;
-  cout << " Number of bath elements         " << num_bath_elems << endl;
+  cout << " Bidomain without bath/torso" << endl;
+  cout << " Number of nodes (vm and ve)     " << ndof_tissue << endl;
   cout << " Number of tissue elements       " << num_tissue_elems << endl;
-  
-  //for(uint k=0; k<bidomap.size(); k++)
-  //    cout << "k= " << k << " bido= " << bidomap[k] << endl;
 }
 
 void Bidomain::solve ()
@@ -572,9 +433,11 @@ void Bidomain::solve ()
   initial_conditions();
 
   // loop in time
-  int vm_step_apd=0;
-  int vm_step=0;
-  int ve_step=0;
+  int vm_step=1;
+  int ve_step=1;
+
+  writer->write_vm_step(0, tmp_vm.memptr());
+  writer->write_ve_step(0, tmp_ve.memptr());
 
   while( !tip.finished() )
   {
@@ -592,18 +455,10 @@ void Bidomain::solve ()
     solve_elliptic();
     timer.leave();
 
-    write_data_text(tmp_vm, &vm_step_apd);
+    // write_data only writes at the output steps
+    write_data(tmp_vm, "vm", &vm_step);
+    write_data(tmp_ve, "ve", &ve_step);
 
-    if (tip.time2print())
-    {
-      write_data(tmp_vm, "vm_vtu/vm", &vm_step);
-      write_data(tmp_ve, "ve_vtu/ve", &ve_step);
-    }
-
-    // old for bidomain-bath
-    //write_vtk_ve(tmp_ve, "output/ve_vtu/ve", &ve_step);    
-    //write_vtk_vm(tmp_vm, "output/vm_vtu/vm_tissue",&vm_step);
-   
     if (tip.time2print()) cout << endl;
   }
   
@@ -620,6 +475,7 @@ void Bidomain::solve_odes()
     cells->advance(tip.time(), timestep, stimval, si_nodes);
   else
     cells->advance(tip.time(), timestep);
+  si_nodes.clear();
 
   cells->get_var(0,vm0);
   vm0.assemble();

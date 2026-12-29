@@ -9,7 +9,7 @@ const ConductivityValues & ConductivityModel::values(int region_id) const
   return (it != table_.end()) ? it->second : default_;
 }
 
-arma::mat33 ConductivityModel::at(int region_id, int ndim,
+arma::mat ConductivityModel::at(int region_id, int ndim,
                                   const arma::vec3 & f,
                                   const arma::vec3 & s,
                                   const arma::vec3 & n) const
@@ -17,7 +17,7 @@ arma::mat33 ConductivityModel::at(int region_id, int ndim,
   return assemble(ndim, values(region_id), f, s, n);
 }
 
-arma::mat33 ConductivityModel::at_scaled(int region_id, int ndim,
+arma::mat ConductivityModel::at_scaled(int region_id, int ndim,
                                          const arma::vec3 & f,
                                          const arma::vec3 & s,
                                          const arma::vec3 & n,
@@ -30,7 +30,7 @@ arma::mat33 ConductivityModel::at_scaled(int region_id, int ndim,
   return assemble(ndim, v, f, s, n);
 }
 
-arma::mat33 ConductivityModel::assemble(int ndim,
+arma::mat ConductivityModel::assemble(int ndim,
                                         const ConductivityValues & v,
                                         const arma::vec3 & f,
                                         const arma::vec3 & s,
@@ -65,7 +65,7 @@ arma::mat33 ConductivityModel::assemble(int ndim,
                     + sigma_n * n[k] * n[i];
   }
 
-  return sigma;
+  return sigma.submat(0, 0, ndim - 1, ndim - 1);
 }
 
 PropertyType ConductivityModel::from_string(const std::string & s)

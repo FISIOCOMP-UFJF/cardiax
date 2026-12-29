@@ -314,6 +314,7 @@ void Mesh::read_xml(const std::string &filename)
 
         // fill s to be orthogonal to f
         s(0) = -f(1); s(1) = f(0); s(2) = 0.0;
+        if (arma::norm(s, 2) < 1e-12) s(0) = 1.0;   // fiber along z
         // compute n
         n = arma::cross(f, s);
 

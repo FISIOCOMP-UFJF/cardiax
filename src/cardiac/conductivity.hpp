@@ -34,18 +34,19 @@ public:
   void set_region(int region_id, const ConductivityValues & v) { table_[region_id] = v; }
   const ConductivityValues & values(int region_id) const;
 
-  arma::mat33 at(int region_id, int ndim,
+  // The tensors returned are ndim x ndim
+  arma::mat at(int region_id, int ndim,
                  const arma::vec3 & f,
                  const arma::vec3 & s,
                  const arma::vec3 & n) const;
 
-  arma::mat33 at_scaled(int region_id, int ndim,
+  arma::mat at_scaled(int region_id, int ndim,
                         const arma::vec3 & f,
                         const arma::vec3 & s,
                         const arma::vec3 & n,
                         const arma::vec3 & scale) const;   
 
-  arma::mat33 assemble(int ndim,
+  arma::mat assemble(int ndim,
                        const ConductivityValues & v,
                        const arma::vec3 & f,
                        const arma::vec3 & s,

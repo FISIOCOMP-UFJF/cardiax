@@ -109,10 +109,7 @@ public:
   arma::vec & lagrange_multipliers() { return eL; }
 
   void setup_data_writer(int size);
-  //! Output VTK data of that step and write scalar field v
-  void output_vtk(const int cont, const int step,
-                  const std::string & name, const arma::vec & v,
-                  const std::vector<arma::mat33*> & vecfsn);
+
   void storeStress(int step);
 
   void set_parameters(const toml::table & cfg);
@@ -278,13 +275,9 @@ public:
                                const double* vm, const double* state_vars, 
                                int num_state_vars);
                                
-  //! Output VTK data of that step
-  void output_vtk(const int cont, const int step);
+  //! Output data of displacement u that step
+  void store_displacements(const int step);
 
-  //! New output vtk
-  void output_vtk(const int step, const arma::vec & v, const arma::vec & displ);
-
-  
 protected:
   
   int num_dofs;                   //!< Number of dofs (per node?)

@@ -2030,135 +2030,92 @@ void NonlinearElasticity::line_search(double & eta0, double & eta,
   }
 }
 
-void NonlinearElasticity::output_vtk(const int cont, const int step)
+void NonlinearElasticity::store_displacements(int step)
 {
-  int np = msh.get_n_points();
-  //int ne = msh.get_n_elements();
-  std::stringstream ss;
-  std::string name;
-  std::string vtuname;
-
-  //arma::vec t11(ne), t22(ne), t33(ne);
-  //arma::vec t12(ne), t13(ne), t23(ne);
-  //t11.zeros(); t22.zeros(); t33.zeros();
-  //t12.zeros(); t13.zeros(); t23.zeros();
-
-  ss << cont << "_" << step;
-  name = this->basename + "_" + ss.str();
-  vtuname = name + ".vtu";
-
-  // Displacements
-  //cout << "Aloca vetor" << endl;
-  double *u_field = new double[np*3];
-  //cout << "Preenche vetor" << endl;
-  for(int i=0; i<np; i++)
-  {
-    double dx = x[i][0] - x0[i][0];
-    double dy = x[i][1] - x0[i][1];
-    double dz = x[i][2] - x0[i][2];
-    u_field[i*3 + 0] = dx;
-    u_field[i*3 + 1] = dy;
-    u_field[i*3 + 2] = dz;
-  }
-
-
-  //if(output_step)
-  //{
-  //cout << "Salva hdf5" << endl;
-    writer.write_displ_step(step, u_field);
-  //}
-
-  //cout << "Libera vetor" << endl;
-  delete [] u_field;
-
-  /*
-  // Average stress output
-  int nint = get_num_integration_points();
-  for(int i=0; i<msh.get_n_elements(); i++)
-  {
-    for(int j=0; j<nint; j++)
-    {
-      t11(i) += stressdb(i,j,0);
-      t12(i) += stressdb(i,j,1);
-      t13(i) += stressdb(i,j,2);
-      t22(i) += stressdb(i,j,4);
-      t23(i) += stressdb(i,j,5);
-      t33(i) += stressdb(i,j,8);
-    }
-    t11(i) /= nint;
-    t12(i) /= nint;
-    t13(i) /= nint;
-    t22(i) /= nint;
-    t23(i) /= nint;
-    t33(i) /= nint;
-  }
-
-  vtkout.write_point_data(ux, "ux");
-  vtkout.write_point_data(uy, "uy");
-  vtkout.write_point_data(uz, "uz");
-  vtkout.write_point_data(um, "umagnitude");
-  vtkout.write_cell_data(ep,  "pressure");
-  vtkout.write_cell_data(t11, "cauchy11");
-  vtkout.write_cell_data(t22, "cauchy22");
-  vtkout.write_cell_data(t33, "cauchy33");
-  vtkout.write_cell_data(t12, "cauchy12");
-  vtkout.write_cell_data(t13, "cauchy13");
-  vtkout.write_cell_data(t23, "cauchy23");
-  vtkout.write_def_mesh(x, vtuname);
-  */
-}
-
-void NonlinearElasticity::output_vtk(const int step, const arma::vec & v, const arma::vec & displ)
-{
-  cout << "Writing Data\n";
-  //   writer.write_vm_step(step, v.memptr());
-  writer.write_point_field_step(step, v.memptr(), "vm");
+  // u = x - x0, interleaved as [ux0, uy0, uz0, ux1, ...]
+  arma::vec displ(3 * msh.get_n_points());
+  get_displacements(displ);
   writer.write_displ_step(step, displ.memptr());
 }
 
-void NonlinearElasticity::output_vtk(const int cont,
-                                     const int step,
-                                     const std::string & name,
-                                     const arma::vec & v,
-                                     const ArrayMat33 & matfib)
-{
-  int np = msh.get_n_points();
 
-  // First fiber directions
-  arma::vec3 f, s, n;
-  std::vector<arma::vec3> vec_f, vec_s, vec_n;
+// void NonlinearElasticity::output_vtk(const int cont, const int step)
+// {
+//   int np = msh.get_n_points();
+//   //int ne = msh.get_n_elements();
+//   std::stringstream ss;
+//   std::string name;
+//   std::string vtuname;
 
-  for(uint i=0; i<matfib.size(); i++)
-  {
-    f = (matfib[i])->col(0);
-    s = (matfib[i])->col(1);
-    n = (matfib[i])->col(2);
-    vec_f.push_back(f);
-    vec_s.push_back(s);
-    vec_n.push_back(n);
-  }
+//   //arma::vec t11(ne), t22(ne), t33(ne);
+//   //arma::vec t12(ne), t13(ne), t23(ne);
+//   //t11.zeros(); t22.zeros(); t33.zeros();
+//   //t12.zeros(); t13.zeros(); t23.zeros();
 
-  double *u_field = new double[np*3];
-  for(int i=0; i<np; i++)
-  {
-    double dx = x[i][0] - x0[i][0];
-    double dy = x[i][1] - x0[i][1];
-    double dz = x[i][2] - x0[i][2];
-    u_field[i*3 + 0] = dx;
-    u_field[i*3 + 1] = dy;
-    u_field[i*3 + 2] = dz;
-  }
+//   ss << cont << "_" << step;
+//   name = this->basename + "_" + ss.str();
+//   vtuname = name + ".vtu";
 
-  if(output_step)
-  {
-    cout << "Writing Data\n";
-    // writer.write_vm_step(step, v.memptr());
-    writer.write_point_field_step(step, v.memptr(), "vm");
-    writer.write_displ_step(step, u_field);
-  }
+//   // Displacements
+//   //cout << "Aloca vetor" << endl;
+//   double *u_field = new double[np*3];
+//   //cout << "Preenche vetor" << endl;
+//   for(int i=0; i<np; i++)
+//   {
+//     double dx = x[i][0] - x0[i][0];
+//     double dy = x[i][1] - x0[i][1];
+//     double dz = x[i][2] - x0[i][2];
+//     u_field[i*3 + 0] = dx;
+//     u_field[i*3 + 1] = dy;
+//     u_field[i*3 + 2] = dz;
+//   }
 
-  delete [] u_field;
-}
+
+//   //if(output_step)
+//   //{
+//   //cout << "Salva hdf5" << endl;
+//     writer.write_displ_step(step, u_field);
+//   //}
+
+//   //cout << "Libera vetor" << endl;
+//   delete [] u_field;
+
+//   /*
+//   // Average stress output
+//   int nint = get_num_integration_points();
+//   for(int i=0; i<msh.get_n_elements(); i++)
+//   {
+//     for(int j=0; j<nint; j++)
+//     {
+//       t11(i) += stressdb(i,j,0);
+//       t12(i) += stressdb(i,j,1);
+//       t13(i) += stressdb(i,j,2);
+//       t22(i) += stressdb(i,j,4);
+//       t23(i) += stressdb(i,j,5);
+//       t33(i) += stressdb(i,j,8);
+//     }
+//     t11(i) /= nint;
+//     t12(i) /= nint;
+//     t13(i) /= nint;
+//     t22(i) /= nint;
+//     t23(i) /= nint;
+//     t33(i) /= nint;
+//   }
+
+//   vtkout.write_point_data(ux, "ux");
+//   vtkout.write_point_data(uy, "uy");
+//   vtkout.write_point_data(uz, "uz");
+//   vtkout.write_point_data(um, "umagnitude");
+//   vtkout.write_cell_data(ep,  "pressure");
+//   vtkout.write_cell_data(t11, "cauchy11");
+//   vtkout.write_cell_data(t22, "cauchy22");
+//   vtkout.write_cell_data(t33, "cauchy33");
+//   vtkout.write_cell_data(t12, "cauchy12");
+//   vtkout.write_cell_data(t13, "cauchy13");
+//   vtkout.write_cell_data(t23, "cauchy23");
+//   vtkout.write_def_mesh(x, vtuname);
+//   */
+// }
 
 void NonlinearElasticity::storeLVvolumes(string basename)
 {

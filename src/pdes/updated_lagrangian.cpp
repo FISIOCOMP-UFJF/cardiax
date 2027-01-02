@@ -608,7 +608,6 @@ void UpdatedLagrangian::pre_solve()
 void UpdatedLagrangian::solve()
 {
   static NonlinearSolver *nls = NULL;
-  static int cont = 1;
 
   int nits;
   int num_nz_prescribed = get_num_nz_prescribed();
@@ -637,7 +636,7 @@ void UpdatedLagrangian::solve()
   }
 
   if (output_step)
-    output_vtk(cont, 0);
+    store_displacements(0);
 
   // load increment loop
   while (lc.has_load())
@@ -675,7 +674,7 @@ void UpdatedLagrangian::solve()
 
       // output deformation from this load increment
       if (output_step)
-        output_vtk(cont, lc.increment());
+        store_displacements(lc.increment());
 
       first_step = true;
       log << nits << " ";
@@ -726,7 +725,6 @@ void UpdatedLagrangian::solve()
   // run() (standalone path) or by the driver via close_pv_history().
 
   // prepare to leave
-  cont += 1;     // counter for output
   fext0 += fext; // save nodal loads
   log << calc_volume() << endl;
   

@@ -552,7 +552,7 @@ bool CardiacElectromechanic::advance_cells(int n_sub, const RunPlan &plan)
 
 void CardiacElectromechanic::write_frame(int frame, const RunPlan &plan)
 {
-  elas.output_vtk(0, frame);
+  elas.store_displacements(frame);
   if (plan.store_stress) elas.storeStress(frame);
   save_node_fields(frame);
 }

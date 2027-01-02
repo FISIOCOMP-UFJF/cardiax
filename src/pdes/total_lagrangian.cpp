@@ -432,7 +432,6 @@ void TotalLagrangian::pre_solve(){
 
 void TotalLagrangian::solve()
 {
-  static int cont = 1;
   static bool precomp = true;
   int nits;
   int num_prescribed = get_num_nz_prescribed();
@@ -467,7 +466,7 @@ void TotalLagrangian::solve()
   }
  
   if(output_step)
-    output_vtk(cont,0);
+    store_displacements(0);
 
   body_forces();
   assemble_traction();
@@ -499,7 +498,7 @@ void TotalLagrangian::solve()
     // output deformation from this load increment
     if(output_step)
     {
-      output_vtk(cont, lc.increment());
+      store_displacements(lc.increment());
     }
 /*
     if(output_step)
@@ -524,7 +523,6 @@ void TotalLagrangian::solve()
   }
  
   // prepare to leave
-  cont  += 1;     // counter for output
   fext0 += fext ; // save nodal loads
   log << calc_volume() << endl;
   cout << " Done" << endl;

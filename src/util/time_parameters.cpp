@@ -21,11 +21,11 @@ void TimeParameters::parse_xml(std::string filename, std::string nodename)
   if (!result)
   {
     std::cout << "XML parsed with errors, attr value: ["
-    << doc.child("mesh").attribute("attr").value() << "]\n";
+              << doc.child("mesh").attribute("attr").value() << "]\n";
     std::cout << "Error description: " << result.description() << "\n";
-    std::cout << "Error offset: " << result.offset;
-    std::cout << " (error at [..." << (result + result.offset) << "]\n\n";
-    std::runtime_error("XML parsing error");
+    std::cout << "Error offset: " << result.offset << "\n\n";
+    
+    throw std::runtime_error("XML parsing error");
   }
 
   pugi::xml_node p = doc.child(nodename.c_str()).child("time_parameters");

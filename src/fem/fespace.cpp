@@ -1,4 +1,5 @@
 #include "fespace.hpp"
+#include <stdexcept>
 
 // -------------------------------------------------------------------
 //   LINEAR H1-Space
@@ -87,12 +88,6 @@ FiniteElement & H1FESpace::create_boundary_FE(int i) const
     return (fe[0]);
   }
 
-  // IMPROVE THIS PIECE OF SHIT!
-  std::cerr << " Error in H1FESpace::create_boundary_FE:"
-	    << " boundary element not found.";
-  
-  FESegm * fe = NULL;
-  return (fe[0]);
-
+  throw std::runtime_error("H1FESpace::create_boundary_FE: unsupported boundary element type");
 }
 

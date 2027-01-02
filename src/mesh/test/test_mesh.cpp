@@ -70,6 +70,7 @@ int main()
   }
 
   delete [] v;
+  delete [] u;
   writer.close();
 
   // --------------------------------------------------------------------------
@@ -96,9 +97,9 @@ int main()
   cout << "TEST 4" << endl;
   cout << "Creating a mesh from a HDF5 file" << endl;
 
-  Mesh * mesh;
-  mesh->read_hdf5("../../../testes/monodomain/benchmark_slab_0p5mm_output.h5");
-  cout << *mesh;
+  Mesh mesh;
+  mesh.read_hdf5("../../../testes/monodomain/benchmark_slab_0p5mm_output.h5");
+  cout << mesh;
    
   return 0;
 }

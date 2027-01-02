@@ -57,15 +57,9 @@ FiniteElement & CubicHermiteFESpace::createFE(int i) const
   {
     throw std::runtime_error("CubicHermite FE Space: unknown element type");
   }
-
-  FECubicHermite * fe = NULL;
-  return (fe[0]); 
 }
-
 
 FiniteElement & CubicHermiteFESpace::create_boundary_FE(int i) const
 {
-  // TODO: need to implement
-  FECubicHermite * fe = NULL;
-  return (fe[0]); 
+  throw std::logic_error("CubicHermiteFESpace::create_boundary_FE: not implemented");
 }

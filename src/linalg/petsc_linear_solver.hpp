@@ -193,8 +193,6 @@ private:
   //! PETSc int error code
   PetscErrorCode ierr;
 
-  const char *getConfig(const std::string &configName);
-
 };
 
 }

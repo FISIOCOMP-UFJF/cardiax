@@ -99,6 +99,16 @@ void usage()
   cout << "\n";
 }
 
+static double required(const char *flag)
+{
+  if (!CommandLineArgs::hasSwitch(flag))
+  {
+    cerr << "Missing required option: " << flag << endl;
+    exit(1);
+  }
+  return CommandLineArgs::read(flag, 0.0);
+}
+
 int main(int argc, const char **argv)
 {
   if(argc < 6)  // not enough params
@@ -116,9 +126,9 @@ int main(int argc, const char **argv)
   protocol = CommandLineArgs::read("-p", "single");   // protocol
   model = CommandLineArgs::read("-c", model);         // model
   method = CommandLineArgs::read("-m", method);       // method
-  step = CommandLineArgs::read("-dt", step);          // time step
-  stim = CommandLineArgs::read("-sv", stim);          // stimulus value
-  sdur = CommandLineArgs::read("-sd", 1.0);          // stimulus duration
+  step  = required("-dt");                            // time step
+  stim  = required("-sv");                            // stimulus value
+  sdur = CommandLineArgs::read("-sd", 1.0);           // stimulus duration
   tts = CommandLineArgs::read("-tr", 1.0);            // time rate
   celltp = CommandLineArgs::read("-ct", 0);           // cell type
   outf = CommandLineArgs::read("-out", "output.h5");  // output file name
@@ -134,30 +144,29 @@ int main(int argc, const char **argv)
 
   if(protocol == "single")
   {
-    T = CommandLineArgs::read("-T", T);
-    stime = CommandLineArgs::read("-st", stime);
+    T = required("-T");
+    stime = required("-st");
 
     cell->setup(method, step, T, tts);
-//    cell->solveTestHDF5(stim, stime, sdur, outf);
     outf = "output.dat";
     cell->solveTest(stim, stime, sdur, outf);
   }
   else if(protocol == "pacing")
   {
-    bcl = CommandLineArgs::read("-bcl", bcl);    // basic cycle length
-    nbc = CommandLineArgs::read("-nbc", nbc);    // number of basic cycles
+    bcl   = required("-bcl");        // basic cycle length
+    nbc   = (int) required("-nbc");  // number of basic cycles
     T = bcl * nbc;
-
     cell->setup(method, step, T, tts);
     //cell->solveTestBCL(stim, sdur, bcl, outf);
   }
   else if(protocol == "restitution")
   {
-    bcl = CommandLineArgs::read("-bcl", bcl);    // basic cycle length
-    nbc = CommandLineArgs::read("-nbc", nbc);    // number of basic cycles
-    nrc = CommandLineArgs::read("-nrc", nrc);    // number of restitution cycles
-    delta = CommandLineArgs::read("-d", delta);  // time variation
-    double itl = (bcl * nbc);                    // initial time loop, to reach stationary state
+    bcl   = required("-bcl");        // basic cycle length
+    nbc   = (int) required("-nbc");  // number of basic cycles
+    nrc   = (int) required("-nrc");  // number of restitution cycles
+    delta = required("-d");          // time variation
+
+    double itl = (bcl * nbc);        // initial time loop, to reach stationary state
     T = itl;
     for(int i = 1; i <= nrc; i++)
       T = T + (bcl - (i*delta));

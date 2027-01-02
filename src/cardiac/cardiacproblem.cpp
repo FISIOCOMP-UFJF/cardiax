@@ -158,7 +158,7 @@ void CardiacProblem::ecg_integrate(const arma::vec & vm, std::vector<double> & p
   const int nelec = ecg_electrodes.size();
 
   // phi(x') = -1/(4*pi*sigma_b) * sum  (sigma*grad Vm) . (x - x') / |x - x'|^3 * detJxW
-  const double coef = -1.0 / (4.0 * M_PI * ecg_sigma_b);
+  const double coef = 1.0 / (4.0 * M_PI * ecg_sigma_b);
 
   FiniteElement & fe = fespace.createFE(0);
   const int ndim = fe.get_ndim();
